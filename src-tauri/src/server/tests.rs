@@ -145,6 +145,16 @@ async fn full_cycle_against_greenmail() {
     snooze::unsnooze(&app, &parked).await.unwrap();
     assert!(app.imap.uid_search(&snoozed, "ALL").await.unwrap().is_empty());
 
+    // Règle appliquée après coup : compte d'abord, puis marque comme lu ce qui correspond.
+    app.settings.update(|s| s.rules = vec![rules::Rule { id: "r".into(), enabled: true, subject: "réunion".into(), action: "read".into(), ..Default::default() }]);
+    app.imap.store_flags("INBOX", &app.imap.uid_search("INBOX", "ALL").await.unwrap(), false, "\\Seen").await.unwrap();
+    let matching = rules::run_on_inbox(&app, true).await.unwrap();
+    assert!(matching >= 1, "règle : {matching} message(s)");
+    assert!(!app.imap.uid_search("INBOX", "UNSEEN").await.unwrap().is_empty(), "le comptage ne modifie rien");
+    assert_eq!(rules::run_on_inbox(&app, false).await.unwrap(), matching);
+    assert_eq!(rules::run_on_inbox(&app, true).await.unwrap(), 0, "plus rien à traiter");
+    app.settings.update(|s| s.rules.clear());
+
     // Relance : un envoi suivi est enregistré, et reconnu comme répondu dès qu'une réponse arrive.
     let tracked = Draft { to: vec![me()], subject: "Devis".into(), html: "<p>Alors ?</p>".into(), follow_up_days: Some(3), ..Default::default() };
     mailer::send_now(&app, &tracked).await.expect("envoi suivi");

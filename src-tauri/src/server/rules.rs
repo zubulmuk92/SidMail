@@ -1,6 +1,6 @@
 //! Règles automatiques : appliquées aux nouveaux messages de la boîte de réception, tant que l'app tourne.
 
-use super::imap::Kind;
+use super::imap::{Imap, Kind};
 use super::messages::Summary;
 use super::App;
 use serde::{Deserialize, Serialize};
@@ -36,12 +36,67 @@ impl Rule {
         let to: String = m.to.iter().chain(&m.cc).map(|p| format!("{} {} ", p.name, p.address)).collect();
         has(&self.from, &from) && has(&self.to, &to) && has(&self.subject, &m.subject)
     }
+
+    /// Recherche IMAP équivalente, pour appliquer la règle aux messages déjà reçus
+    /// (sans ceux sur lesquels elle ne changerait rien).
+    fn search(&self, imap: &Imap) -> Option<String> {
+        if !self.enabled || !self.has_condition() || (self.action == "move" && (self.folder.is_empty() || self.folder == "INBOX")) {
+            return None;
+        }
+        let part = |key: &str, v: &str| (!v.trim().is_empty()).then(|| format!("{key} {}", imap.text(v.trim())));
+        let mut parts: Vec<String> = [part("FROM", &self.from), part("TO", &self.to), part("SUBJECT", &self.subject)].into_iter().flatten().collect();
+        match self.action.as_str() {
+            "read" => parts.push("UNSEEN".into()),
+            "star" => parts.push("UNFLAGGED".into()),
+            _ => {}
+        }
+        let query = parts.join(" ");
+        // Recherche accentuée : le serveur doit savoir que la requête est en UTF-8.
+        let ascii = [&self.from, &self.to, &self.subject].iter().all(|v| v.is_ascii());
+        Some(if ascii { query } else { format!("CHARSET UTF-8 {query}") })
+    }
+}
+
+fn rules_of(app: &App) -> Vec<Rule> {
+    app.settings.get().rules.into_iter().filter(|r| r.account.is_empty() || r.account == app.id).collect()
+}
+
+/// Exécute l'action d'une règle. Renvoie vrai si les messages ont été traités "en silence" (rangés ou marqués lus).
+async fn perform(app: &App, rule: &Rule, uids: &[u32]) -> anyhow::Result<bool> {
+    match rule.action.as_str() {
+        "move" if !rule.folder.is_empty() && rule.folder != "INBOX" => app.imap.move_to("INBOX", uids, &rule.folder).await.map(|_| true),
+        "trash" => {
+            let trash = app.imap.ensure(Kind::Trash).await?;
+            app.imap.move_to("INBOX", uids, &trash).await.map(|_| true)
+        }
+        "read" => app.imap.store_flags("INBOX", uids, true, "\\Seen").await.map(|_| true),
+        "star" => app.imap.store_flags("INBOX", uids, true, "\\Flagged").await.map(|_| false),
+        _ => Ok(false),
+    }
+}
+
+/// Applique les règles aux messages déjà présents dans la boîte de réception (première règle qui correspond).
+/// `dry` : ne fait que compter les messages concernés.
+pub async fn run_on_inbox(app: &App, dry: bool) -> anyhow::Result<usize> {
+    let mut seen: Vec<u32> = vec![];
+    for rule in rules_of(app) {
+        let Some(query) = rule.search(&app.imap) else { continue };
+        let found: Vec<u32> = app.imap.uid_search("INBOX", &query).await?.into_iter().filter(|u| !seen.contains(u)).collect();
+        if found.is_empty() {
+            continue;
+        }
+        if !dry {
+            perform(app, &rule, &found).await?;
+        }
+        seen.extend(found);
+    }
+    Ok(seen.len())
 }
 
 /// Applique la première règle qui correspond à chaque nouveau message.
 /// Renvoie les messages traités "en silence" (déplacés, mis à la corbeille ou marqués lus) : pas de notification pour eux.
 pub async fn apply(app: &App, uids: &[u32]) -> Vec<u32> {
-    let rules: Vec<Rule> = app.settings.get().rules.into_iter().filter(|r| r.account.is_empty() || r.account == app.id).collect();
+    let rules = rules_of(app);
     if rules.is_empty() || uids.is_empty() {
         return vec![];
     }
@@ -49,17 +104,7 @@ pub async fn apply(app: &App, uids: &[u32]) -> Vec<u32> {
     let mut quiet = vec![];
     for m in &list {
         let Some(rule) = rules.iter().find(|r| r.matches(m)) else { continue };
-        let done = match rule.action.as_str() {
-            "move" if !rule.folder.is_empty() && rule.folder != "INBOX" => app.imap.move_to("INBOX", &[m.uid], &rule.folder).await.map(|_| true),
-            "trash" => match app.imap.ensure(Kind::Trash).await {
-                Ok(trash) => app.imap.move_to("INBOX", &[m.uid], &trash).await.map(|_| true),
-                Err(e) => Err(e),
-            },
-            "read" => app.imap.store_flags("INBOX", &[m.uid], true, "\\Seen").await.map(|_| true),
-            "star" => app.imap.store_flags("INBOX", &[m.uid], true, "\\Flagged").await.map(|_| false),
-            _ => Ok(false),
-        };
-        match done {
+        match perform(app, rule, &[m.uid]).await {
             Ok(true) => quiet.push(m.uid),
             Ok(false) => {}
             Err(e) => eprintln!("[règles] {e:#}"),
