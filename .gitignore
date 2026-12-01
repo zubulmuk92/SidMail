@@ -1,0 +1,14 @@
+node_modules
+dist
+data
+src-tauri/target
+src-tauri/gen
+
+# Local secrets: test account, update signing key
+.env
+*.key
+*.key.pub
+
+*.log
+.DS_Store
+Thumbs.db

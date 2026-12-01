@@ -1,0 +1,47 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SidMail",
+  "version": "1.1.0",
+  "identifier": "fr.sidmail.app",
+  "build": {
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "French"
+        ]
+      }
+    },
+    "category": "Productivity",
+    "license": "GPL-3.0-or-later",
+    "shortDescription": "Messagerie légère pour toutes les boîtes IMAP",
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk5MTEzMzY3OEVCODEyQjAKUldTd0VyaU9aek1SbWRMT0pwVFd5UW10L3VCVndUbzVGejhXMHl4d2dkdDlabCtxQm11dDFSU0QK",
+      "endpoints": [
+        "https://github.com/zubulmuk92/SidMail/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

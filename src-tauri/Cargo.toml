@@ -1,0 +1,76 @@
+[package]
+name = "sidmail"
+version = "1.1.0"
+description = "SidMail, messagerie de bureau légère pour toutes les boîtes IMAP"
+edition = "2021"
+license = "GPL-3.0-or-later"
+authors = ["zubulmuk92"]
+
+[lib]
+name = "sidmail_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs"] }
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+tokio-native-tls = "0.3"
+futures = "0.3"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-native-tls", "builder"] }
+mail-parser = "0.11"
+mail-builder = "0.4"
+axum = "0.8"
+rust-embed = "8"
+mime_guess = "2"
+html2text = "0.15"
+fontdue = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+hickory-resolver = "0.25"
+regex = "1"
+sha2 = "0.10"
+sys-locale = "0.3"
+encoding_rs = "0.8"
+quoted_printable = "0.5"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+rand = "0.9"
+chrono = { version = "0.4", features = ["serde"] }
+percent-encoding = "2"
+dotenvy = "0.15"
+tracing = "0.1"
+
+# Coffre des mots de passe propre à chaque système.
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+# Compilations de test plus légères sur le disque.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
