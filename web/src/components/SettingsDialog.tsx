@@ -14,6 +14,8 @@ interface Props {
   accounts: AccountInfo[];
   accountId: string | null;
   version?: string;
+  /** Ouvre la fenêtre sur une nouvelle règle déjà remplie avec cet expéditeur. */
+  ruleFrom?: string | null;
   onAddAccount: () => void;
   onRemoveAccount: (id: string) => void;
   settings: Settings;
@@ -23,9 +25,13 @@ interface Props {
   onClose: () => void;
 }
 
-export function SettingsDialog({ user, native, accounts, accountId, version, onAddAccount, onRemoveAccount, settings, folders, special, onSave, onClose }: Props) {
+export function SettingsDialog({ user, native, accounts, accountId, version, ruleFrom, onAddAccount, onRemoveAccount, settings, folders, special, onSave, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [form, setForm] = useState(settings);
+  const [form, setForm] = useState<Settings>(() => (ruleFrom
+    ? { ...settings, rules: [...(settings.rules ?? []), { id: crypto.randomUUID(), enabled: true, from: ruleFrom.toLowerCase(), to: '', subject: '', action: 'move', folder: '', account: accountId ?? '' }] }
+    : settings));
+  const rulesRef = useRef<HTMLElement>(null);
+  useEffect(() => { if (ruleFrom) rulesRef.current?.scrollIntoView({ block: 'start' }); }, [ruleFrom]);
   const [saving, setSaving] = useState(false);
   useEffect(() => { ref.current?.showModal(); }, []);
 
@@ -217,7 +223,7 @@ export function SettingsDialog({ user, native, accounts, accountId, version, onA
           </label>
         </section>
 
-        <section className="settings-section">
+        <section className="settings-section" ref={rulesRef}>
           <h3>{t('Règles automatiques')}</h3>
           <p className="muted">{t("Appliquées aux nouveaux messages de la boîte de réception, tant que SidMail est lancé. La première règle qui correspond l'emporte.")}</p>
           {rules.map((r, i) => (

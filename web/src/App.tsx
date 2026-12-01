@@ -1,14 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DownloadCloud, Mail, WifiOff } from 'lucide-react';
 import { api, setAccount, setAccountOrder, UNIFIED } from './api';
 import { AccountSetup } from './components/AccountSetup';
-import { CommandPalette } from './components/CommandPalette';
-import { Composer } from './components/Composer';
 import { useFeedback } from './components/feedback';
 import { MessageList } from './components/MessageList';
 import { OutboxView } from './components/OutboxView';
 import { Reader, type ReplyMode } from './components/Reader';
-import { SettingsDialog, ShortcutsDialog } from './components/SettingsDialog';
 import { Sidebar } from './components/Sidebar';
 import { ModalShell, Spinner } from './components/ui';
 import { OUTBOX, useMailbox, type ActOptions, type ListAction } from './hooks/useMailbox';
@@ -20,6 +17,14 @@ import { formatWhen, snoozePresets } from './lib/schedule';
 import { groupThreads, type ThreadRow } from './lib/threads';
 import type { AccountInfo, Address, Bootstrap, Category, Draft, Followup, Message, MessageSummary, OutboxJob, ServerEvent, Settings, SpecialFolders } from './types';
 import { setLang, t } from './i18n';
+
+// Chargés à la demande : l'éditeur de texte riche est la partie la plus lourde de l'interface.
+const loadComposer = () => import('./components/Composer');
+const loadSettings = () => import('./components/SettingsDialog');
+const Composer = lazy(() => loadComposer().then((m) => ({ default: m.Composer })));
+const SettingsDialog = lazy(() => loadSettings().then((m) => ({ default: m.SettingsDialog })));
+const ShortcutsDialog = lazy(() => loadSettings().then((m) => ({ default: m.ShortcutsDialog })));
+const CommandPalette = lazy(() => import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })));
 
 const ACCOUNT_KEY = 'sidmail.account';
 const readSaved = () => { try { return localStorage.getItem(ACCOUNT_KEY); } catch { return null; } };
@@ -103,6 +108,10 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
   const refreshAccounts = useCallback(() => { api.accounts().then(setAccounts).catch(() => {}); }, []);
   useEffect(refreshAccounts, [refreshAccounts]);
   const [navOpen, setNavOpen] = useState(false);
+  /** Expéditeur pour lequel on crée une règle (ouvre les réglages dessus). */
+  const [ruleFrom, setRuleFrom] = useState<string | null>(null);
+  // Une fois la boîte affichée, la rédaction est préchargée : « Nouveau message » s'ouvre sans attente.
+  useEffect(() => { const id = setTimeout(() => { loadComposer(); }, 1500); return () => clearTimeout(id); }, []);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem('sidmail.collapsed') === '1'; } catch { return false; } });
   const toggleCollapsed = () => setCollapsed((c) => { try { localStorage.setItem('sidmail.collapsed', c ? '0' : '1'); } catch { /* préférence non conservée */ } return !c; });
   const [outbox, setOutbox] = useState<OutboxJob[]>([]);
@@ -526,6 +535,7 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
             await saveSettings({ rules: [...(settings.rules ?? []), { id: crypto.randomUUID(), enabled: true, from, to: '', subject: '', action: 'trash', folder: '', account: '' }] });
             toast(t('{address} bloqué : ses prochains messages iront à la corbeille', { address }));
           }}
+          onCreateRule={(address) => { setRuleFrom(address); setDialog('settings'); }}
           onMailto={(to, subject) => composeNew([to], subject)}
           onTrustSender={(address) => saveSettings({ trustedSenders: [...new Set([...settings.trustedSenders, address])] })}
           onBack={() => setOpenUid(null)}
@@ -542,6 +552,7 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
         </section>
       )}
 
+      <Suspense fallback={null}>
       {composer && (
         <Composer
           key={composer.key}
@@ -556,7 +567,7 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
         />
       )}
       {dialog === 'settings' && (
-        <SettingsDialog user={user} native={!!boot.native} accountId={accountId} version={boot.version} settings={settings} folders={folders} special={special} onSave={saveSettings} onClose={() => setDialog(null)}
+        <SettingsDialog user={user} native={!!boot.native} accountId={accountId} version={boot.version} ruleFrom={ruleFrom} settings={settings} folders={folders} special={special} onSave={saveSettings} onClose={() => { setDialog(null); setRuleFrom(null); }}
           accounts={accounts}
           onAddAccount={() => setDialog('addAccount')}
           onRemoveAccount={async (id) => {
@@ -584,6 +595,7 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
           onSettingsChange={saveSettings}
         />
       )}
+      </Suspense>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlarmClock, Archive, Ban, Bell, CalendarDays, ChevronsDownUp, ChevronsUpDown, Printer, MapPin, ShieldCheck, ChevronLeft, ChevronRight, Code, Copy, Maximize2, Newspaper, PenSquare, Search, User, X, Moon, Send, Sun, ArrowLeft, Download, Eye, File, FileArchive, FileImage, FileText, FolderInput, Forward, ImageOff,
+  AlarmClock, Archive, Ban, Bell, Filter, CalendarDays, ChevronsDownUp, ChevronsUpDown, Printer, MapPin, ShieldCheck, ChevronLeft, ChevronRight, Code, Copy, Maximize2, Newspaper, PenSquare, Search, User, X, Moon, Send, Sun, ArrowLeft, Download, Eye, File, FileArchive, FileImage, FileText, FolderInput, Forward, ImageOff,
   Inbox, Mail, MailX, MoreHorizontal, OctagonAlert, Reply, ReplyAll, Star, Trash2, Undo2,
 } from 'lucide-react';
 import { api, UNIFIED } from '../api';
@@ -42,6 +42,8 @@ interface Props {
   onSetSenderCategory: (address: string, category: Category) => void;
   /** Ses prochains messages iront directement à la corbeille. */
   onBlockSender: (address: string) => void;
+  /** Ouvre les réglages sur une nouvelle règle pour cet expéditeur. */
+  onCreateRule: (address: string) => void;
 }
 
 export function Reader(props: Props) {
@@ -97,7 +99,7 @@ export function Reader(props: Props) {
           : <IconButton icon={AlarmClock} label={t('Me le rappeler (H)')} onClick={snooze} />}
         {!unified && (
           <Menu
-            trigger={(open) => <IconButton icon={FolderInput} label={t('Déplacer vers (V)')} onClick={open} />}
+            trigger={(open) => <IconButton icon={FolderInput} label={t('Déplacer vers…')} onClick={open} />}
             items={moveTargets.map((f) => ({ label: folderLabel(f, special), onSelect: () => props.onAction('move', { to: f.path, toLabel: folderLabel(f, special) }) }))}
             align="left"
           />
@@ -284,6 +286,7 @@ function MessageCard(props: CardProps) {
                   { label: t('Toujours classer dans Personnes'), icon: User, onSelect: () => props.onSetSenderCategory(msg.from!.address, 'person') },
                   { label: t('Toujours classer dans Newsletters'), icon: Newspaper, onSelect: () => props.onSetSenderCategory(msg.from!.address, 'newsletter') },
                   { label: t('Toujours classer dans Notifications'), icon: Bell, onSelect: () => props.onSetSenderCategory(msg.from!.address, 'notification') },
+                  { label: t('Créer une règle pour cet expéditeur…'), icon: Filter, onSelect: () => props.onCreateRule(msg.from!.address) },
                   { label: t('Bloquer cet expéditeur'), icon: Ban, danger: true, onSelect: () => props.onBlockSender(msg.from!.address) },
                 ] : []),
                 'sep' as const,

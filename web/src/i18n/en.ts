@@ -127,7 +127,6 @@ export const en: Record<string, string> = {
   'Suivre': 'Star',
   'Ne plus suivre': 'Unstar',
   'Déplacer vers': 'Move to',
-  'Déplacer vers (V)': 'Move to (V)',
   'Pas un spam': 'Not spam',
   'Signaler comme spam': 'Report spam',
   'Annuler la sélection (Échap)': 'Clear selection (Esc)',
@@ -480,6 +479,8 @@ export const en: Record<string, string> = {
   'SidMail est à jour.': 'SidMail is up to date.',
   'À propos': 'About',
   'Rechercher une mise à jour': 'Check for updates',
+
+  'Créer une règle pour cet expéditeur…': 'Create a rule for this sender…',
 
   // Couleurs
   'Indigo': 'Indigo', 'Bleu': 'Blue', 'Violet': 'Purple', 'Rose': 'Pink', 'Rouge': 'Red',
