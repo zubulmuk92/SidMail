@@ -9,6 +9,25 @@ A fast, lightweight desktop mail client for any IMAP mailbox. The engine is writ
 
 Available in English and French (follows the system language, can be changed in Settings).
 
+## Supported mail services
+
+SidMail speaks IMAP and SMTP, so it works with almost any mailbox. Type your address and the servers are found for you.
+
+| Service | Status | Sign in with |
+|---|---|---|
+| Free | ✅ Tested daily | your password |
+| Orange / Wanadoo, SFR, La Poste | 🟡 Built-in settings | your password |
+| GMX, WEB.DE, Zoho, Infomaniak | 🟡 Built-in settings | your password |
+| Gmail | 🟡 Built-in settings | an [app password](https://myaccount.google.com/apppasswords) |
+| Yahoo, AOL, iCloud, Fastmail, Yandex | 🟡 Built-in settings | an app password |
+| Proton Mail | 🟡 Built-in settings | [Proton Mail Bridge](https://proton.me/mail/bridge) running on the same computer |
+| Any other IMAP mailbox (OVH, Gandi, your company, self-hosted…) | 🟡 Auto-detected or manual settings | your password |
+| Outlook, Hotmail, Live, Microsoft 365 | 🔴 Not in the official builds yet | browser sign-in only, see below |
+
+- ✅ used every day on a real mailbox. 🟡 settings are built in and the engine is tested against a standard IMAP/SMTP server, but nobody has confirmed it on a real account yet: [reports are welcome](https://github.com/zubulmuk92/SidMail/issues).
+- Microsoft no longer accepts passwords for these accounts: they need browser sign-in (OAuth), which requires an application registered with Microsoft. The code is there, but the official installers do not include the identifiers yet. You can build SidMail with your own, see [docs/oauth.md](docs/oauth.md). The same goes for the optional "Sign in with Google" button.
+- POP3 and Exchange (EWS, ActiveSync) are not supported.
+
 ![Inbox with a calendar invitation open](docs/screenshots/inbox-light.png)
 
 | Writing a message (dark theme) | Reading pane at the bottom (sepia theme) |
@@ -21,7 +40,7 @@ Screenshots show a demo mailbox with fictional messages.
 
 ## Features
 
-- **Works with most providers**: automatic server detection (built-in list, Thunderbird ISPDB, provider autoconfig, MX lookup), manual settings for everything else. Tested with Free; presets for Gmail, Outlook, iCloud, Yahoo, Orange, SFR, La Poste, GMX, Fastmail, Proton Mail Bridge and more.
+- **Automatic setup**: servers are found from your address (built-in list, Thunderbird ISPDB, provider autoconfig, MX lookup), with manual settings for everything else.
 - **Several accounts**, with a unified inbox ("All inboxes") and a sender picker when composing.
 - **Sorted inbox**: People / Newsletters / Notifications tabs.
 - **Instant navigation**: folders and messages you have seen open without waiting, neighbours are preloaded.
@@ -40,17 +59,6 @@ Screenshots show a demo mailbox with fictional messages.
 - **Rich editor**: headings, text colours, emojis, images inside the text, one signature per account.
 - Contacts autocomplete, drafts autosave, customisable keyboard shortcuts (`?`), light, sepia, dark and pure black themes, accent colours, reading pane on the right or at the bottom.
 - **Automatic updates** from GitHub Releases, signed and verified before install.
-
-## Sign-in methods
-
-| Provider | Method |
-|---|---|
-| Most providers (Free, Orange, OVH, GMX, self-hosted…) | password |
-| Gmail, Yahoo, iCloud, Fastmail | app password (or Google sign-in, see below) |
-| Outlook / Hotmail / Microsoft 365 | browser sign-in (OAuth) only |
-| Proton Mail | through Proton Mail Bridge |
-
-Browser sign-in needs an application registered with Microsoft and/or Google. Official builds ship with it; to build your own, see [docs/oauth.md](docs/oauth.md).
 
 ## Install
 
