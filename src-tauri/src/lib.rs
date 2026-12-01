@@ -43,6 +43,50 @@ impl server::Host for TauriHost {
     }
 }
 
+/// Taille et position de la fenêtre, retrouvées d'un lancement à l'autre.
+fn window_file() -> std::path::PathBuf {
+    server::config::data_dir().join("window.json")
+}
+
+fn save_window(w: &tauri::WebviewWindow) {
+    let mut state: serde_json::Value = std::fs::read_to_string(window_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({}));
+    let maximized = w.is_maximized().unwrap_or(false);
+    state["maximized"] = maximized.into();
+    // Fenêtre agrandie ou réduite : on garde la dernière taille "normale" connue.
+    if !maximized && !w.is_minimized().unwrap_or(false) {
+        if let (Ok(pos), Ok(size)) = (w.outer_position(), w.inner_size()) {
+            state["x"] = pos.x.into();
+            state["y"] = pos.y.into();
+            state["width"] = size.width.into();
+            state["height"] = size.height.into();
+        }
+    }
+    let _ = std::fs::write(window_file(), state.to_string());
+}
+
+fn restore_window(w: &tauri::WebviewWindow) {
+    let Some(state) = std::fs::read_to_string(window_file()).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else { return };
+    let int = |k: &str| state[k].as_i64();
+    if let (Some(width), Some(height)) = (int("width"), int("height")) {
+        if width >= 600 && height >= 400 {
+            let _ = w.set_size(tauri::PhysicalSize::new(width as u32, height as u32));
+        }
+    }
+    if let (Some(x), Some(y)) = (int("x"), int("y")) {
+        // La position n'est reprise que si elle tombe sur un écran encore branché.
+        let visible = w.available_monitors().unwrap_or_default().iter().any(|m| {
+            let (p, s) = (m.position(), m.size());
+            x + 80 >= p.x as i64 && x + 80 < p.x as i64 + s.width as i64 && y >= p.y as i64 - 10 && y + 40 < p.y as i64 + s.height as i64
+        });
+        if visible {
+            let _ = w.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+        }
+    }
+    if state["maximized"] == true {
+        let _ = w.maximize();
+    }
+}
+
 fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -78,7 +122,7 @@ pub fn run() {
                 .title("SidMail")
                 .inner_size(1320.0, 840.0)
                 .min_inner_size(900.0, 600.0)
-                .visible(!minimized)
+                .visible(false)
                 // Liens externes (aide, contenu des mails) : navigateur du système.
                 // Pages de l'app elle-même (aperçu d'une pièce jointe) : nouvelle fenêtre de l'app.
                 .on_new_window(move |target, _features| {
@@ -92,6 +136,10 @@ pub fn run() {
                     }
                 })
                 .build()?;
+            restore_window(&window);
+            if !minimized {
+                let _ = window.show();
+            }
             // Logo haute définition pour la barre des tâches et Alt+Tab.
             window.set_icon(Image::from_bytes(include_bytes!("../icons/128x128@2x.png"))?)?;
 
@@ -100,6 +148,7 @@ pub fn run() {
             window.on_window_event(move |e| {
                 if let WindowEvent::CloseRequested { api, .. } = e {
                     api.prevent_close();
+                    save_window(&w);
                     let _ = w.hide();
                 }
             });
@@ -113,7 +162,14 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "open" => show(app),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            if w.is_visible().unwrap_or(false) {
+                                save_window(&w);
+                            }
+                        }
+                        app.exit(0)
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, e| {
