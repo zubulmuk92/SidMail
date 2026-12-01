@@ -42,13 +42,15 @@ pub fn track(app: &App, id: &str, subject: &str, to: &[Person], days: u32) {
 }
 
 /// Une réponse cite le message d'origine dans In-Reply-To ou References.
-// Limite connue : on ne cherche que dans la boîte de réception et les archives ; une réponse rangée ailleurs
-// par une règle n'est pas vue. Chercher dans tous les dossiers si le cas se présente.
+/// Elle est cherchée partout où un message reçu peut se trouver (une règle a pu la ranger hors de la boîte de réception).
 pub(super) async fn answered(app: &App, id: &str) -> anyhow::Result<bool> {
     let query = format!("OR HEADER In-Reply-To {0} HEADER References {0}", quote(id));
-    let mut folders = vec!["INBOX".to_string()];
-    folders.extend(app.imap.special().await.ok().and_then(|s| s.archive));
-    for folder in folders {
+    let s = app.imap.special().await.unwrap_or_default();
+    let skip = [s.sent, s.drafts, s.trash, s.junk];
+    for folder in app.imap.folder_paths().await? {
+        if skip.iter().flatten().any(|f| *f == folder) {
+            continue;
+        }
         if !app.imap.uid_search(&folder, &query).await?.is_empty() {
             return Ok(true);
         }
