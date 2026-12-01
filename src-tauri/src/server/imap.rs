@@ -536,6 +536,13 @@ impl Imap {
     pub async fn append(&self, folder: &str, flags: &str, raw: &[u8]) -> Result<()> {
         let folder = encode_utf7(folder);
         let flags = flags.to_string();
+        let first = self.run(None, async |s| Ok(s.append(&folder, Some(&flags), None, raw).await?)).await;
+        if first.is_ok() {
+            return first;
+        }
+        // Une session fermée par le serveur pendant une pause ne se voit qu'ici, sous la forme d'un refus
+        // (et laisse la connexion inutilisable) : on repart d'une connexion neuve, une seule fois.
+        *self.ops.lock().await = None;
         self.run(None, async |s| Ok(s.append(&folder, Some(&flags), None, raw).await?)).await
     }
 
