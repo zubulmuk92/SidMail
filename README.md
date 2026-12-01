@@ -15,6 +15,8 @@ Available in English and French (follows the system language, can be changed in 
 |---|---|
 | ![Composer with rich text](docs/screenshots/compose-dark.png) | ![Conversation with the reading pane at the bottom](docs/screenshots/reading-pane-sepia.png) |
 
+![Automatic rules in the settings](docs/screenshots/settings-rules.png)
+
 Screenshots show a demo mailbox with fictional messages.
 
 ## Features
