@@ -556,7 +556,7 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
         />
       )}
       {dialog === 'settings' && (
-        <SettingsDialog user={user} native={!!boot.native} accountId={accountId} settings={settings} folders={folders} special={special} onSave={saveSettings} onClose={() => setDialog(null)}
+        <SettingsDialog user={user} native={!!boot.native} accountId={accountId} version={boot.version} settings={settings} folders={folders} special={special} onSave={saveSettings} onClose={() => setDialog(null)}
           accounts={accounts}
           onAddAccount={() => setDialog('addAccount')}
           onRemoveAccount={async (id) => {

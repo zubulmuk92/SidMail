@@ -100,6 +100,7 @@ pub fn tray_icon(base: &[u8], size: usize, count: u32) -> Vec<u8> {
 }
 
 /// Pastille seule pour la barre des tâches (Windows la place en bas à droite de l'icône).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn overlay(count: u32) -> (Vec<u8>, u32) {
     const SIZE: usize = 32;
     let mut buf = vec![0u8; SIZE * SIZE * 4];

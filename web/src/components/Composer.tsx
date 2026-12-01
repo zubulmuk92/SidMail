@@ -4,6 +4,7 @@ import type { Editor } from '@tiptap/react';
 import { api } from '../api';
 import { cx, fileSize, fileToAttachment } from '../lib/format';
 import { sendPresets } from '../lib/schedule';
+import { signature } from '../lib/compose';
 import type { AccountInfo, Draft, OutboxJob, Settings, Template } from '../types';
 import { useFeedback } from './feedback';
 import { isValidAddress, RecipientField } from './RecipientField';
@@ -209,6 +210,11 @@ export function Composer({ initial, settings, onClose, onSent, onDraftSaved, onS
                       const oldAccount = draft.fromAccount;
                       draftUid.current = null;
                       if (old) api.deleteDraft(old, oldAccount).catch(() => {});
+                      // La signature suit le compte expéditeur (si elle n'a pas été retouchée à la main).
+                      const [before, after] = [signature(settings, oldAccount), signature(settings, e.target.value)];
+                      const editor = editorRef.current;
+                      const html = editor?.getHTML() ?? '';
+                      if (editor && before !== after && before && html.includes(before)) editor.commands.setContent(html.replace(before, after), { emitUpdate: true });
                       update({ fromAccount: e.target.value, draftUid: null, replyTo: null });
                     }}
                   >

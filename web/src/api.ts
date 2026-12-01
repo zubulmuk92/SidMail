@@ -134,4 +134,7 @@ export const api = {
   followups: () => request<Followup[]>('GET', '/followups'),
   removeFollowup: (id: string) => request('DELETE', `/followups?${qs({ id })}`),
   installUpdate: () => request('POST', '/update/install'),
+  checkUpdate: () => request<{ version: string | null }>('POST', '/update/check'),
+  /** Applique les règles aux messages déjà reçus (dry : compte seulement). */
+  runRules: (dry: boolean) => request<{ count: number }>('POST', '/rules/run', { dry }),
 };

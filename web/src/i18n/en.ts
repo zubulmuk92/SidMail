@@ -469,6 +469,18 @@ export const en: Record<string, string> = {
   'Téléchargement de la mise à jour… SidMail va se relancer.': 'Downloading the update… SidMail will restart.',
   'SidMail {version} est disponible : installer': 'SidMail {version} is available: install',
 
+  'Aucun message de la boîte de réception ne correspond.': 'No inbox message matches.',
+  '{n} message de la boîte de réception est concerné. Appliquer les règles ?': '{n} inbox message matches. Apply the rules?',
+  '{n} messages de la boîte de réception sont concernés. Appliquer les règles ?': '{n} inbox messages match. Apply the rules?',
+  '{n} message traité.': '{n} message processed.',
+  '{n} messages traités.': '{n} messages processed.',
+  'Appliquer aux messages déjà reçus…': 'Apply to messages already received…',
+  'Recherche…': 'Checking…',
+  "La version {version} est disponible : ferme cette fenêtre pour l'installer.": 'Version {version} is available: close this window to install it.',
+  'SidMail est à jour.': 'SidMail is up to date.',
+  'À propos': 'About',
+  'Rechercher une mise à jour': 'Check for updates',
+
   // Couleurs
   'Indigo': 'Indigo', 'Bleu': 'Blue', 'Violet': 'Purple', 'Rose': 'Pink', 'Rouge': 'Red',
   'Orange': 'Orange', 'Vert': 'Green', 'Sarcelle': 'Teal', 'Graphite': 'Graphite',

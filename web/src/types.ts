@@ -204,6 +204,8 @@ export interface Bootstrap {
   needsLogin?: boolean;
   /** Version plus récente prête à être installée. */
   update?: string | null;
+  /** Version installée. */
+  version?: string;
 }
 
 /** Pièce jointe côté navigateur, contenu en base64. */

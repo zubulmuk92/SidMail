@@ -66,6 +66,8 @@ impl App {
 pub trait Host: Send + Sync {
     fn set_autostart(&self, enabled: bool);
     /// Télécharge et installe la mise à jour disponible, puis relance l'app.
+    /// Version plus récente disponible, s'il y en a une.
+    fn check_update(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Option<String>>> + Send + '_>>;
     fn install_update(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>>;
 }
 
@@ -299,6 +301,8 @@ fn routes(shared: Shared) -> Router {
         .route("/invite/reply", post(invite_reply))
         .route("/followups", get(list_followups).delete(remove_followup))
         .route("/update/install", post(install_update))
+        .route("/update/check", post(check_update))
+        .route("/rules/run", post(run_rules))
         .route("/events", get(events));
     Router::new()
         .nest("/api", api)
@@ -365,6 +369,7 @@ async fn bootstrap(State(s): State<Shared>) -> ApiResult {
         "user": accounts[0]["user"], "special": accounts[0]["special"],
         "settings": s.settings.get(), "native": true,
         "update": s.update.lock().unwrap().clone(),
+        "version": env!("CARGO_PKG_VERSION"),
     })))
 }
 
@@ -864,6 +869,27 @@ async fn remove_followup(State(s): State<Shared>, Query(q): Query<HashMap<String
     s.followups.update(|d| d.items.retain(|i| i.id != id));
     let _ = s.events.send(json!({ "type": "followups" }));
     Ok(Json(json!({ "ok": true })))
+}
+
+async fn check_update(State(s): State<Shared>) -> ApiResult {
+    let found = s.host.check_update().await?;
+    if let Some(version) = &found {
+        *s.update.lock().unwrap() = Some(version.clone());
+        let _ = s.events.send(json!({ "type": "update", "version": version }));
+    }
+    Ok(Json(json!({ "version": found })))
+}
+
+#[derive(Deserialize)]
+struct RunRules { #[serde(default)] dry: bool }
+
+/// Applique les règles aux messages déjà dans la boîte de réception (dry : compte seulement).
+async fn run_rules(Acc(app): Acc, Json(b): Json<RunRules>) -> ApiResult {
+    let count = rules::run_on_inbox(&app, b.dry).await?;
+    if !b.dry && count > 0 {
+        app.imap.emit(json!({ "type": "changed", "folder": "INBOX" }));
+    }
+    Ok(Json(json!({ "count": count })))
 }
 
 async fn install_update(State(s): State<Shared>) -> ApiResult {

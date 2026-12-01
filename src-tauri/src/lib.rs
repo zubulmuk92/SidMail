@@ -30,6 +30,10 @@ impl server::Host for TauriHost {
         }
     }
 
+    fn check_update(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Option<String>>> + Send + '_>> {
+        Box::pin(async move { Ok(self.0.updater()?.check().await?.map(|u| u.version)) })
+    }
+
     fn install_update(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send + '_>> {
         Box::pin(async move {
             let update = self.0.updater()?.check().await?.ok_or_else(|| anyhow::anyhow!(server::i18n::tr("SidMail est déjà à jour", "SidMail is already up to date")))?;

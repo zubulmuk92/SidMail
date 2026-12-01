@@ -5,7 +5,7 @@ import type { ReplyMode } from '../components/Reader';
 import { t } from '../i18n';
 
 /** Signature du compte expéditeur si elle existe, sinon la signature par défaut. */
-const signature = (s: Settings, account?: string | null) => {
+export const signature = (s: Settings, account?: string | null) => {
   const html = (account && s.signatures?.[account]) || s.signature;
   return html ? `<p></p><p>-- </p>${html}` : '';
 };

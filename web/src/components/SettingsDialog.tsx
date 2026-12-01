@@ -5,13 +5,15 @@ import { RESERVED_KEYS, SHORTCUT_ACTIONS, shortcutKeys } from '../lib/shortcuts'
 import { ACCENTS, cx, folderLabel } from '../lib/format';
 import { RichEditor } from './RichEditor';
 import { IconButton, Kbd } from './ui';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
+import { api } from '../api';
 
 interface Props {
   user: string;
   native: boolean;
   accounts: AccountInfo[];
   accountId: string | null;
+  version?: string;
   onAddAccount: () => void;
   onRemoveAccount: (id: string) => void;
   settings: Settings;
@@ -21,13 +23,45 @@ interface Props {
   onClose: () => void;
 }
 
-export function SettingsDialog({ user, native, accounts, accountId, onAddAccount, onRemoveAccount, settings, folders, special, onSave, onClose }: Props) {
+export function SettingsDialog({ user, native, accounts, accountId, version, onAddAccount, onRemoveAccount, settings, folders, special, onSave, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [form, setForm] = useState(settings);
   const [saving, setSaving] = useState(false);
   useEffect(() => { ref.current?.showModal(); }, []);
 
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setForm((f) => ({ ...f, [k]: v }));
+  /** Résultat affiché sous les règles et dans « À propos » (les notifications passent sous la fenêtre). */
+  const [rulesNote, setRulesNote] = useState('');
+  const [updateNote, setUpdateNote] = useState('');
+  const [working, setWorking] = useState(false);
+  const applyRules = async () => {
+    setWorking(true);
+    setRulesNote('');
+    try {
+      await onSave({ rules }); // les règles telles qu'affichées, même pas encore enregistrées
+      const { count } = await api.runRules(true);
+      if (!count) { setRulesNote(t('Aucun message de la boîte de réception ne correspond.')); return; }
+      if (!window.confirm(tn(count, '{n} message de la boîte de réception est concerné. Appliquer les règles ?', '{n} messages de la boîte de réception sont concernés. Appliquer les règles ?'))) return;
+      const done = await api.runRules(false);
+      setRulesNote(tn(done.count, '{n} message traité.', '{n} messages traités.'));
+    } catch (e) {
+      setRulesNote((e as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  };
+  const checkUpdate = async () => {
+    setWorking(true);
+    setUpdateNote(t('Recherche…'));
+    try {
+      const res = await api.checkUpdate();
+      setUpdateNote(res.version ? t('La version {version} est disponible : ferme cette fenêtre pour l\'installer.', { version: res.version }) : t('SidMail est à jour.'));
+    } catch (e) {
+      setUpdateNote((e as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  };
   /** Compte dont on modifie la signature ('' : signature par défaut). */
   const [sigFor, setSigFor] = useState('');
   const rules = form.rules ?? [];
@@ -210,6 +244,10 @@ export function SettingsDialog({ user, native, accounts, accountId, onAddAccount
           <button type="button" className="btn" onClick={() => set('rules', [...rules, { id: crypto.randomUUID(), enabled: true, from: '', to: '', subject: '', action: 'move', folder: '', account: accountId ?? '' }])}>
             <Plus size={15} /> {t('Ajouter une règle')}
           </button>
+          {rules.length > 0 && (
+            <button type="button" className="btn rule-run" disabled={working} onClick={applyRules}>{t('Appliquer aux messages déjà reçus…')}</button>
+          )}
+          {rulesNote && <p className="muted small rule-note" role="status">{rulesNote}</p>}
         </section>
 
         <section className="settings-section">
@@ -274,6 +312,18 @@ export function SettingsDialog({ user, native, accounts, accountId, onAddAccount
                 </li>
               ))}
             </ul>
+          </section>
+        )}
+
+        {native && (
+          <section className="settings-section">
+            <h3>{t('À propos')}</h3>
+            <div className="about-line">
+              <span>SidMail {version}</span>
+              <button type="button" className="btn" disabled={working} onClick={checkUpdate}>{t('Rechercher une mise à jour')}</button>
+              <a className="link-btn" href="https://github.com/zubulmuk92/SidMail" target="_blank" rel="noreferrer">GitHub</a>
+            </div>
+            {updateNote && <p className="muted small" role="status">{updateNote}</p>}
           </section>
         )}
 
