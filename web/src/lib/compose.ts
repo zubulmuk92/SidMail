@@ -5,8 +5,11 @@ import type { ReplyMode } from '../components/Reader';
 import { t } from '../i18n';
 
 /** Signature du compte expéditeur si elle existe, sinon la signature par défaut. */
-export const signature = (s: Settings, account?: string | null) => {
-  const html = (account && s.signatures?.[account]) || s.signature;
+/** Texte de la signature seule (sans le séparateur). */
+export const signatureHtml = (s: Settings, account?: string | null) => (account && s.signatures?.[account]) || s.signature;
+
+const signature = (s: Settings, account?: string | null) => {
+  const html = signatureHtml(s, account);
   return html ? `<p></p><p>-- </p>${html}` : '';
 };
 

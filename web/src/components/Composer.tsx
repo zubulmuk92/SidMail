@@ -4,7 +4,7 @@ import type { Editor } from '@tiptap/react';
 import { api } from '../api';
 import { cx, fileSize, fileToAttachment } from '../lib/format';
 import { sendPresets } from '../lib/schedule';
-import { signature } from '../lib/compose';
+import { signatureHtml } from '../lib/compose';
 import type { AccountInfo, Draft, OutboxJob, Settings, Template } from '../types';
 import { useFeedback } from './feedback';
 import { isValidAddress, RecipientField } from './RecipientField';
@@ -211,11 +211,15 @@ export function Composer({ initial, settings, onClose, onSent, onDraftSaved, onS
                       draftUid.current = null;
                       if (old) api.deleteDraft(old, oldAccount).catch(() => {});
                       // La signature suit le compte expéditeur (si elle n'a pas été retouchée à la main).
-                      const [before, after] = [signature(settings, oldAccount), signature(settings, e.target.value)];
+                      // On ne compare que le texte de la signature : l'éditeur réécrit le séparateur qui la précède.
+                      const [before, after] = [signatureHtml(settings, oldAccount), signatureHtml(settings, e.target.value)];
                       const editor = editorRef.current;
                       const html = editor?.getHTML() ?? '';
-                      if (editor && before !== after && before && html.includes(before)) editor.commands.setContent(html.replace(before, after), { emitUpdate: true });
-                      update({ fromAccount: e.target.value, draftUid: null, replyTo: null });
+                      const swapped = editor && before !== after && before && html.includes(before) ? html.replace(before, after) : null;
+                      if (swapped) editor!.commands.setContent(swapped);
+                      const patch = { fromAccount: e.target.value, draftUid: null, replyTo: null, ...(swapped ? { html: swapped } : {}) };
+                      // Changer d'expéditeur sans avoir rien écrit ne crée pas de brouillon.
+                      if (dirty) update(patch); else setDraft((d) => ({ ...d, ...patch }));
                     }}
                   >
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.name ? `${a.name} <${a.user}>` : a.user}</option>)}
