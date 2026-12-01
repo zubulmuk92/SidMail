@@ -9,6 +9,14 @@ A fast, lightweight desktop mail client for any IMAP mailbox. The engine is writ
 
 Available in English and French (follows the system language, can be changed in Settings).
 
+![Inbox with a calendar invitation open](docs/screenshots/inbox-light.png)
+
+| Writing a message (dark theme) | Reading pane at the bottom (sepia theme) |
+|---|---|
+| ![Composer with rich text](docs/screenshots/compose-dark.png) | ![Conversation with the reading pane at the bottom](docs/screenshots/reading-pane-sepia.png) |
+
+Screenshots show a demo mailbox with fictional messages.
+
 ## Features
 
 - **Works with most providers**: automatic server detection (built-in list, Thunderbird ISPDB, provider autoconfig, MX lookup), manual settings for everything else. Tested with Free; presets for Gmail, Outlook, iCloud, Yahoo, Orange, SFR, La Poste, GMX, Fastmail, Proton Mail Bridge and more.
