@@ -6,6 +6,8 @@
 pub mod config;
 mod contacts;
 mod followups;
+mod assist;
+mod insights;
 pub mod imap;
 mod mailer;
 mod messages;
@@ -14,6 +16,7 @@ pub mod oauth;
 mod outbox;
 mod providers;
 mod rules;
+mod senders;
 pub mod i18n;
 mod settings;
 mod snooze;
@@ -52,6 +55,8 @@ pub struct App {
     outbox: Arc<store::JsonStore<outbox::Data>>,
     snoozes: Arc<store::JsonStore<snooze::Data>>,
     followups: Arc<store::JsonStore<followups::Data>>,
+    /// Expéditeurs déjà vus dans la boîte de réception de ce compte.
+    senders: store::JsonStore<senders::Data>,
 }
 
 impl App {
@@ -110,8 +115,18 @@ impl Shared {
         Some(total)
     }
 
+    /// Parmi ces nouveaux messages, ceux à annoncer maintenant (heures calmes et expéditeurs prioritaires compris).
+    pub async fn notifiable(&self, messages: Vec<Value>) -> Vec<Value> {
+        use chrono::Timelike;
+        let now = chrono::Local::now();
+        self.settings.get().notifiable(messages, now.hour() * 60 + now.minute())
+    }
+
+    /// Notifications activées, et hors des heures calmes.
     pub async fn notifications_enabled(&self) -> bool {
-        self.settings.get().notifications
+        use chrono::Timelike;
+        let now = chrono::Local::now();
+        self.settings.get().notifies_at(now.hour() * 60 + now.minute())
     }
 }
 
@@ -172,6 +187,7 @@ async fn open_app(shared: &Shared, account: config::Account) -> Arc<App> {
         outbox: shared.outbox.clone(),
         snoozes: shared.snoozes.clone(),
         followups: shared.followups.clone(),
+        senders: senders::store(&account.id),
     });
     // Les événements du compte sont relayés vers le canal commun, marqués de son identifiant.
     let mut rx = app.imap.events.subscribe();
@@ -193,6 +209,9 @@ async fn open_app(shared: &Shared, account: config::Account) -> Arc<App> {
                     };
                 }
             }
+            if e["type"] == "new" && e["folder"] == "INBOX" {
+                let _ = senders::sync(&rules_app).await;
+            }
             e["account"] = json!(id);
             let _ = tx.send(e);
         }
@@ -208,6 +227,9 @@ async fn open_app(shared: &Shared, account: config::Account) -> Arc<App> {
             // Tâches de fond du démarrage : dossiers spéciaux à jour, copie locale bornée, carnet d'adresses.
             let _ = seed_app.imap.refresh_special().await;
             seed_app.cache.prune_disk();
+            if let Err(e) = senders::sync(&seed_app).await {
+                eprintln!("[expéditeurs] {e:#}");
+            }
             seed_app.contacts.seed(&seed_app.imap).await
         }),
     ];
@@ -303,6 +325,15 @@ fn routes(shared: Shared) -> Router {
         .route("/update/install", post(install_update))
         .route("/update/check", post(check_update))
         .route("/rules/run", post(run_rules))
+        .route("/senders", get(list_senders))
+        .route("/senders/trash", post(trash_sender))
+        .route("/assist/key", put(assist_key))
+        .route("/assist/test", post(assist_test))
+        .route("/assist/summarize", post(assist_summarize))
+        .route("/assist/reply", post(assist_reply))
+        .route("/assist/search", post(assist_search))
+        .route("/assist/translate", post(assist_translate))
+        .route("/assist/rewrite", post(assist_rewrite))
         .route("/events", get(events));
     Router::new()
         .nest("/api", api)
@@ -370,6 +401,7 @@ async fn bootstrap(State(s): State<Shared>) -> ApiResult {
         "settings": s.settings.get(), "native": true,
         "update": s.update.lock().unwrap().clone(),
         "version": env!("CARGO_PKG_VERSION"),
+        "assistKey": assist::has_key(),
     })))
 }
 
@@ -623,10 +655,15 @@ fn folder_of(q: &HashMap<String, String>) -> String {
 
 async fn list_messages(Acc(app): Acc, Query(q): Query<HashMap<String, String>>) -> ApiResult {
     let page = q.get("page").and_then(|p| p.parse().ok()).unwrap_or(0);
-    let res = app.cache.list(&app.imap, &folder_of(&q), page, q.get("q").map(String::as_str).unwrap_or(""), q.get("filter").map(String::as_str).unwrap_or("")).await?;
-    if let Some(list) = res["messages"].as_array() {
+    let folder = folder_of(&q);
+    let mut res = app.cache.list(&app.imap, &folder, page, q.get("q").map(String::as_str).unwrap_or(""), q.get("filter").map(String::as_str).unwrap_or("")).await?;
+    if let Some(list) = res["messages"].as_array_mut() {
         let froms: Vec<Person> = list.iter().filter_map(|m| serde_json::from_value(m["from"].clone()).ok()).collect();
         app.contacts.add(froms.iter(), 0.1);
+        if folder == "INBOX" {
+            senders::mark(&app, list);
+        }
+        list.iter_mut().for_each(insights::annotate_summary);
     }
     Ok(Json(res))
 }
@@ -673,6 +710,10 @@ async fn unified(State(s): State<Shared>, Query(q): Query<HashMap<String, String
     for (id, m) in merged {
         if let Some(st) = state.get_mut(&id) { st.0 += 1; }
         let mut v = serde_json::to_value(&m).unwrap_or_default();
+        if let Some(app) = apps.iter().find(|a| a.id == id) {
+            senders::mark(app, std::slice::from_mut(&mut v));
+        }
+        insights::annotate_summary(&mut v);
         v["account"] = json!(id);
         out.push(v);
     }
@@ -689,6 +730,7 @@ async fn read_message(Acc(app): Acc, Path(uid): Path<u32>, Query(q): Query<HashM
         app.imap.store_flags(&folder, &[uid], true, "\\Seen").await?;
         msg["seen"] = json!(true);
     }
+    insights::annotate(&mut msg);
     Ok(Json(msg))
 }
 
@@ -890,6 +932,91 @@ async fn run_rules(Acc(app): Acc, Json(b): Json<RunRules>) -> ApiResult {
         app.imap.emit(json!({ "type": "changed", "folder": "INBOX" }));
     }
     Ok(Json(json!({ "count": count })))
+}
+
+// ---- Grand ménage ----------------------------------------------------------------------
+
+async fn list_senders(Acc(app): Acc) -> ApiResult {
+    Ok(Json(json!(senders::overview(&app).await?)))
+}
+
+#[derive(Deserialize)]
+struct SenderBody { address: String }
+
+async fn trash_sender(Acc(app): Acc, Json(b): Json<SenderBody>) -> ApiResult {
+    if !senders::is_address(b.address.trim()) {
+        return Err(bad(crate::server::i18n::tr("Adresse invalide", "Invalid address")));
+    }
+    let count = senders::trash_all(&app, &b.address).await?;
+    if count > 0 {
+        app.imap.emit(json!({ "type": "changed", "folder": "INBOX" }));
+    }
+    Ok(Json(json!({ "count": count })))
+}
+
+// ---- Assistant -------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct KeyBody { key: String }
+
+async fn assist_key(Json(b): Json<KeyBody>) -> ApiResult {
+    assist::set_key(&b.key)?;
+    Ok(Json(json!({ "ok": true, "assistKey": assist::has_key() })))
+}
+
+async fn assist_test(State(s): State<Shared>) -> ApiResult {
+    let answer = assist::chat(&s.settings.get().assist, "Réponds par le seul mot : ok", "ok ?").await?;
+    Ok(Json(json!({ "ok": true, "answer": answer.chars().take(80).collect::<String>() })))
+}
+
+#[derive(Deserialize)]
+struct MessageRef { folder: String, uid: u32 }
+
+#[derive(Deserialize)]
+struct AssistBody { #[serde(default)] messages: Vec<MessageRef>, #[serde(default)] hint: String, #[serde(default)] q: String }
+
+/// Messages complets d'une conversation, dans l'ordre donné (30 au plus).
+async fn assist_messages(app: &App, refs: &[MessageRef]) -> Result<Vec<Value>, ApiError> {
+    let mut out = vec![];
+    for r in refs.iter().take(30) {
+        out.push(app.cache.read(&app.imap, &r.folder, r.uid).await?);
+    }
+    if out.is_empty() {
+        return Err(bad(crate::server::i18n::tr("Aucun message à traiter", "No message to process")));
+    }
+    Ok(out)
+}
+
+async fn assist_summarize(Acc(app): Acc, Json(b): Json<AssistBody>) -> ApiResult {
+    let messages = assist_messages(&app, &b.messages).await?;
+    Ok(Json(json!({ "text": assist::summarize(&app.settings.get().assist, &messages).await? })))
+}
+
+async fn assist_reply(Acc(app): Acc, Json(b): Json<AssistBody>) -> ApiResult {
+    let messages = assist_messages(&app, &b.messages).await?;
+    let me = app.display_name();
+    let me = if me.is_empty() { app.imap.account.user.clone() } else { me };
+    Ok(Json(json!({ "text": assist::reply(&app.settings.get().assist, &messages, &me, &b.hint).await? })))
+}
+
+async fn assist_translate(Acc(app): Acc, Json(b): Json<AssistBody>) -> ApiResult {
+    let messages = assist_messages(&app, &b.messages).await?;
+    Ok(Json(json!({ "text": assist::translate(&app.settings.get().assist, &messages[0]).await? })))
+}
+
+/// q : le texte à retravailler ; hint : le style voulu.
+async fn assist_rewrite(State(s): State<Shared>, Json(b): Json<AssistBody>) -> ApiResult {
+    if b.q.trim().is_empty() {
+        return Err(bad(crate::server::i18n::tr("Aucun texte à reformuler", "No text to rewrite")));
+    }
+    Ok(Json(json!({ "text": assist::rewrite(&s.settings.get().assist, &b.q, &b.hint).await? })))
+}
+
+async fn assist_search(State(s): State<Shared>, Json(b): Json<AssistBody>) -> ApiResult {
+    if b.q.trim().is_empty() {
+        return Err(bad(crate::server::i18n::tr("Décris ce que tu cherches", "Describe what you are looking for")));
+    }
+    Ok(Json(json!({ "query": assist::search_query(&s.settings.get().assist, &b.q).await? })))
 }
 
 async fn install_update(State(s): State<Shared>) -> ApiResult {

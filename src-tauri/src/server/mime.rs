@@ -215,6 +215,14 @@ fn has_remote_content(html: &str) -> bool {
         || (l.contains("<link") && l.contains("href=\"http"))
 }
 
+/// Expéditeur et lien de désabonnement, d'après les seuls en-têtes (grand ménage).
+pub fn sender_info(raw: &[u8]) -> (Option<Person>, Option<String>) {
+    match MessageParser::default().parse_headers(raw) {
+        Some(m) => (people(m.from()).into_iter().next(), unsubscribe_link(m.header_raw("List-Unsubscribe"))),
+        None => (None, None),
+    }
+}
+
 fn unsubscribe_link(raw: Option<&str>) -> Option<String> {
     let raw = raw?;
     let links: Vec<&str> = raw.split(',').filter_map(|p| p.trim().strip_prefix('<')?.split('>').next()).collect();

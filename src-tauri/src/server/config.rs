@@ -6,7 +6,7 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-const KEYRING_SERVICE: &str = if cfg!(debug_assertions) { "SidMail-dev" } else { "SidMail" };
+pub const KEYRING_SERVICE: &str = if cfg!(debug_assertions) { "SidMail-dev" } else { "SidMail" };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]

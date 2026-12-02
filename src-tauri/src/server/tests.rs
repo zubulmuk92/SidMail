@@ -43,6 +43,7 @@ fn app() -> Arc<App> {
         outbox: Arc::new(outbox::store()),
         snoozes: Arc::new(snooze::store()),
         followups: Arc::new(followups::store()),
+        senders: senders::store("it"),
     })
 }
 
@@ -154,6 +155,27 @@ async fn full_cycle_against_greenmail() {
     assert_eq!(rules::run_on_inbox(&app, false).await.unwrap(), matching);
     assert_eq!(rules::run_on_inbox(&app, true).await.unwrap(), 0, "plus rien à traiter");
     app.settings.update(|s| s.rules.clear());
+
+    // Conversation ignorée : un nouveau message du fil est marqué lu et archivé à l'arrivée.
+    let muted = Draft { to: vec![me()], subject: "Fil bavard".into(), html: "<p>Premier</p>".into(), ..Default::default() };
+    mailer::send_now(&app, &muted).await.unwrap();
+    let first = wait_for(&app, "INBOX", "SUBJECT \"Fil bavard\"").await;
+    let key = app.cache.summaries(&app.imap, "INBOX", &first).await.unwrap()[0].thread_key.clone();
+    app.settings.update(|s| s.muted_threads = vec![serde_json::json!({ "key": key, "subject": "Fil bavard" })]);
+    let quiet = rules::apply(&app, &first).await;
+    assert_eq!(quiet, first, "message de la conversation ignorée traité en silence");
+    assert!(app.imap.uid_search("INBOX", "SUBJECT \"Fil bavard\"").await.unwrap().is_empty(), "sorti de la boîte de réception");
+    let archive = app.imap.ensure(Kind::Archive).await.unwrap();
+    assert_eq!(app.imap.uid_search(&archive, "SEEN SUBJECT \"Fil bavard\"").await.unwrap().len(), 1, "archivé et lu");
+    app.settings.update(|s| s.muted_threads.clear());
+
+    // Grand ménage : une adresse qui en contient une autre n'est pas touchée (tous les messages viennent de test@example.com).
+    let before = app.imap.uid_search("INBOX", "ALL").await.unwrap();
+    assert!(!app.imap.uid_search("INBOX", "FROM \"est@example.com\"").await.unwrap().is_empty(), "le serveur, lui, répond « contient »");
+    assert_eq!(senders::trash_all(&app, "est@example.com").await.unwrap(), 0);
+    assert_eq!(app.imap.uid_search("INBOX", "ALL").await.unwrap(), before, "rien n'a bougé");
+    assert_eq!(senders::exact_from(&app, &before, "TEST@example.com").await.unwrap().len(), before.len());
+    assert!(senders::trash_all(&app, "@").await.is_err());
 
     // Relance : un envoi suivi est enregistré, et reconnu comme répondu dès qu'une réponse arrive.
     let tracked = Draft { to: vec![me()], subject: "Devis".into(), html: "<p>Alors ?</p>".into(), follow_up_days: Some(3), ..Default::default() };

@@ -187,18 +187,21 @@ pub fn run() {
                     let notify = |title: &str, body: &str| {
                         let _ = notify_handle.notification().builder().title(title).body(body).show();
                     };
-                    if !notify_shared.notifications_enabled().await {
-                        continue;
-                    }
                     // Relance : un message envoyé est resté sans réponse.
                     if ev["type"] == "followup" {
-                        notify(server::i18n::tr("Toujours pas de réponse", "Still no reply"), ev["subject"].as_str().unwrap_or(""));
+                        if notify_shared.notifications_enabled().await {
+                            notify(server::i18n::tr("Toujours pas de réponse", "Still no reply"), ev["subject"].as_str().unwrap_or(""));
+                        }
                         continue;
                     }
                     if ev["type"] != "new" {
                         continue;
                     }
-                    let list = ev["messages"].as_array().cloned().unwrap_or_default();
+                    // Heures calmes : seuls les expéditeurs prioritaires sont annoncés.
+                    let list = notify_shared.notifiable(ev["messages"].as_array().cloned().unwrap_or_default()).await;
+                    if list.is_empty() {
+                        continue;
+                    }
                     if list.len() > 5 {
                         let senders: Vec<String> = list.iter().map(sender).collect::<std::collections::BTreeSet<_>>().into_iter().take(4).collect();
                         notify(&format!("{} {}", list.len(), crate::server::i18n::tr("nouveaux messages", "new messages")), &senders.join(", "));

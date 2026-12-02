@@ -34,7 +34,13 @@ impl Rule {
         let has = |needle: &str, hay: &str| needle.trim().is_empty() || hay.to_lowercase().contains(&needle.trim().to_lowercase());
         let from = m.from.as_ref().map(|p| format!("{} {}", p.name, p.address)).unwrap_or_default();
         let to: String = m.to.iter().chain(&m.cc).map(|p| format!("{} {} ", p.name, p.address)).collect();
-        has(&self.from, &from) && has(&self.to, &to) && has(&self.subject, &m.subject)
+        // Une adresse complète (blocage d'un expéditeur) vise cet expéditeur seul, pas ceux dont l'adresse la contient.
+        let from_ok = if super::senders::is_address(self.from.trim()) {
+            m.from.as_ref().map(|p| p.address.eq_ignore_ascii_case(self.from.trim())).unwrap_or(false)
+        } else {
+            has(&self.from, &from)
+        };
+        from_ok && has(&self.to, &to) && has(&self.subject, &m.subject)
     }
 
     /// Recherche IMAP équivalente, pour appliquer la règle aux messages déjà reçus
@@ -81,7 +87,10 @@ pub async fn run_on_inbox(app: &App, dry: bool) -> anyhow::Result<usize> {
     let mut seen: Vec<u32> = vec![];
     for rule in rules_of(app) {
         let Some(query) = rule.search(&app.imap) else { continue };
-        let found: Vec<u32> = app.imap.uid_search("INBOX", &query).await?.into_iter().filter(|u| !seen.contains(u)).collect();
+        let mut found: Vec<u32> = app.imap.uid_search("INBOX", &query).await?.into_iter().filter(|u| !seen.contains(u)).collect();
+        if super::senders::is_address(rule.from.trim()) {
+            found = super::senders::exact_from(app, &found, rule.from.trim()).await?;
+        }
         if found.is_empty() {
             continue;
         }
@@ -97,12 +106,27 @@ pub async fn run_on_inbox(app: &App, dry: bool) -> anyhow::Result<usize> {
 /// Renvoie les messages traités "en silence" (déplacés, mis à la corbeille ou marqués lus) : pas de notification pour eux.
 pub async fn apply(app: &App, uids: &[u32]) -> Vec<u32> {
     let rules = rules_of(app);
-    if rules.is_empty() || uids.is_empty() {
+    let muted: Vec<String> = app.settings.get().muted_threads.iter().filter_map(|v| v["key"].as_str().map(String::from)).collect();
+    if (rules.is_empty() && muted.is_empty()) || uids.is_empty() {
         return vec![];
     }
     let Ok(list) = app.cache.summaries(&app.imap, "INBOX", uids).await else { return vec![] };
     let mut quiet = vec![];
     for m in &list {
+        // Conversation ignorée : le message est marqué lu et archivé, sans notification.
+        if muted.contains(&m.thread_key) {
+            let done: anyhow::Result<()> = async {
+                app.imap.store_flags("INBOX", &[m.uid], true, "\\Seen").await?;
+                let archive = app.imap.ensure(Kind::Archive).await?;
+                app.imap.move_to("INBOX", &[m.uid], &archive).await
+            }
+            .await;
+            match done {
+                Ok(()) => quiet.push(m.uid),
+                Err(e) => eprintln!("[conversation ignorée] {e:#}"),
+            }
+            continue;
+        }
         let Some(rule) = rules.iter().find(|r| r.matches(m)) else { continue };
         match perform(app, rule, &[m.uid]).await {
             Ok(true) => quiet.push(m.uid),
@@ -133,6 +157,10 @@ mod tests {
         assert!(rule("shop", "soldes").matches(&msg("promo@shop.fr", "Grandes SOLDES d'hiver")));
         assert!(!rule("shop", "facture").matches(&msg("promo@shop.fr", "Soldes")));
         assert!(rule("promo shop", "").matches(&msg("x@y.fr", "s")), "le nom de l'expéditeur compte aussi");
+        // Bloquer al@free.fr ne touche pas pascal@free.fr ; un bout d'adresse garde le sens "contient".
+        assert!(!rule("al@free.fr", "").matches(&msg("pascal@free.fr", "x")));
+        assert!(rule("al@free.fr", "").matches(&msg("AL@free.fr", "x")));
+        assert!(rule("free.fr", "").matches(&msg("pascal@free.fr", "x")));
         // Une règle sans condition ne s'applique jamais (elle toucherait tous les messages).
         assert!(!rule("", "").matches(&msg("a@b.fr", "x")));
         let mut off = rule("shop", "");

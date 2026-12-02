@@ -26,6 +26,9 @@ struct Data {
     contacts: HashMap<String, Contact>,
 }
 
+/// Poids d'un message envoyé : à partir de ce score, on a écrit au moins une fois à ce contact.
+const WROTE: f64 = 5.0;
+
 /// Carnet commun à tous les comptes.
 pub struct Contacts {
     me: RwLock<HashSet<String>>,
@@ -55,10 +58,16 @@ impl Contacts {
                 if skip { continue; }
                 let c = d.contacts.entry(email.clone()).or_insert_with(|| Contact { email, ..Default::default() });
                 if c.name.is_empty() && !p.name.is_empty() { c.name = p.name.clone(); }
-                c.score += weight;
+                // Les simples passages dans une liste (poids faible) plafonnent sous le seuil d'un envoi.
+                c.score = if weight >= WROTE { c.score + weight } else { c.score.max((c.score + weight).min(WROTE - 1.0)) };
                 c.last = now;
             }
         });
+    }
+
+    /// A-t-on déjà écrit à cette adresse ? (un envoi pèse 5, un simple message reçu beaucoup moins)
+    pub fn wrote_to(&self, email: &str) -> bool {
+        self.store.get().contacts.get(&email.trim().to_lowercase()).map(|c| c.score >= WROTE).unwrap_or(false)
     }
 
     pub fn search(&self, q: &str) -> Vec<Person> {
