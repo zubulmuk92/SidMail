@@ -28,7 +28,11 @@ SidMail speaks IMAP and SMTP, so it works with almost any mailbox. Type your add
 - Microsoft no longer accepts passwords for these accounts: they need browser sign-in (OAuth), which requires an application registered with Microsoft. The code is there, but the official installers do not include the identifiers yet. You can build SidMail with your own, see [docs/oauth.md](docs/oauth.md). The same goes for the optional "Sign in with Google" button.
 - POP3 and Exchange (EWS, ActiveSync) are not supported.
 
-![Inbox with a calendar invitation open](docs/screenshots/inbox-light.png)
+![Inbox with new-sender and deadline badges, and an invoice opened with its deadline and amount](docs/screenshots/inbox-light.png)
+
+| Conversation summary and private note | Inbox cleanup, sender by sender |
+|---|---|
+| ![Summary of a conversation by the optional assistant, with a private note above it](docs/screenshots/assistant-summary.png) | ![Inbox cleanup dialog listing senders by volume](docs/screenshots/cleanup.png) |
 
 | Writing a message (dark theme) | Reading pane at the bottom (sepia theme) |
 |---|---|
@@ -36,7 +40,7 @@ SidMail speaks IMAP and SMTP, so it works with almost any mailbox. Type your add
 
 ![Automatic rules in the settings](docs/screenshots/settings-rules.png)
 
-Screenshots show a demo mailbox with fictional messages.
+Screenshots show a demo mailbox with fictional messages; the summary comes from a simulated model.
 
 ## Features
 
