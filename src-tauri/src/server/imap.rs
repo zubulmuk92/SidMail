@@ -179,6 +179,10 @@ pub fn quote_text(s: &str, literal_plus: bool) -> String {
     }
 }
 
+/// Nombre de messages désignés par commande. Au-delà, la ligne envoyée devient si longue
+/// que certains serveurs (Free) cessent de répondre : les actions en masse sont donc découpées.
+const BATCH: usize = 150;
+
 pub fn uid_set(uids: &[u32]) -> String {
     uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",")
 }
@@ -490,18 +494,26 @@ impl Imap {
     }
 
     pub async fn uid_fetch(&self, folder: &str, uids: &[u32], query: &str) -> Result<Vec<Fetch>> {
-        if uids.is_empty() { return Ok(vec![]); }
-        let (set, query) = (uid_set(uids), query.to_string());
-        self.run(Some(folder), async |s| Ok(s.uid_fetch(&set, &query).await?.try_collect().await?)).await
+        let mut out = vec![];
+        for chunk in uids.chunks(BATCH) {
+            let (set, query) = (uid_set(chunk), query.to_string());
+            let part: Vec<Fetch> = self.run(Some(folder), async |s| Ok(s.uid_fetch(&set, &query).await?.try_collect().await?)).await?;
+            out.extend(part);
+        }
+        Ok(out)
     }
 
     pub async fn store_flags(&self, folder: &str, uids: &[u32], add: bool, flag: &str) -> Result<()> {
-        let (set, q) = (uid_set(uids), format!("{}FLAGS.SILENT ({flag})", if add { "+" } else { "-" }));
-        self.run(Some(folder), async |s| {
-            let _: Vec<_> = s.uid_store(&set, &q).await?.try_collect().await?;
-            Ok(())
-        })
-        .await
+        let q = format!("{}FLAGS.SILENT ({flag})", if add { "+" } else { "-" });
+        for chunk in uids.chunks(BATCH) {
+            let set = uid_set(chunk);
+            self.run(Some(folder), async |s| {
+                let _: Vec<_> = s.uid_store(&set, &q).await?.try_collect().await?;
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(())
     }
 
     /// Chaîne de recherche adaptée au serveur (accents).
@@ -511,26 +523,33 @@ impl Imap {
 
     /// Déplacement : MOVE si le serveur le connaît, sinon copie puis suppression.
     pub async fn move_to(&self, folder: &str, uids: &[u32], to: &str) -> Result<()> {
-        let (set, to) = (uid_set(uids), encode_utf7(to));
+        let to = encode_utf7(to);
         let has_move = self.caps.r#move.load(Ordering::Relaxed);
-        self.run(Some(folder), async |s| {
-            if has_move {
-                return Ok(s.uid_mv(&set, &to).await?);
-            }
-            s.uid_copy(&set, &to).await?;
-            let _: Vec<_> = s.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").await?.try_collect().await?;
-            expunge(s, &set).await
-        })
-        .await
+        for chunk in uids.chunks(BATCH) {
+            let set = uid_set(chunk);
+            self.run(Some(folder), async |s| {
+                if has_move {
+                    return Ok(s.uid_mv(&set, &to).await?);
+                }
+                s.uid_copy(&set, &to).await?;
+                let _: Vec<_> = s.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").await?.try_collect().await?;
+                expunge(s, &set).await
+            })
+            .await?;
+        }
+        Ok(())
     }
 
     pub async fn delete(&self, folder: &str, uids: &[u32]) -> Result<()> {
-        let set = uid_set(uids);
-        self.run(Some(folder), async |s| {
-            let _: Vec<_> = s.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").await?.try_collect().await?;
-            expunge(s, &set).await
-        })
-        .await
+        for chunk in uids.chunks(BATCH) {
+            let set = uid_set(chunk);
+            self.run(Some(folder), async |s| {
+                let _: Vec<_> = s.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").await?.try_collect().await?;
+                expunge(s, &set).await
+            })
+            .await?;
+        }
+        Ok(())
     }
 
     pub async fn append(&self, folder: &str, flags: &str, raw: &[u8]) -> Result<()> {
