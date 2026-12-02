@@ -48,12 +48,19 @@ Screenshots show a demo mailbox with fictional messages.
 - **Conversations**: threads grouped in the list and shown together, your replies included.
 - **Search everywhere** with the `Ctrl+K` command palette, and search operators (`from:`, `subject:`, `has:attachment`, `is:unread`, `before:`, `after:`).
 - **Everyday comfort**: right-click menu on messages, saved searches, printing, forgotten-attachment warning, optional archive-after-reply, offline banner.
+- **New-sender badge**: a message from someone who only started writing to you recently, and to whom you never wrote, is marked "New" in the list.
+- **Inbox cleanup**: every sender ranked by volume, with unsubscribe, block and "move everything to the trash" in one click.
+- **Deadlines and smart cards**: a due date mentioned in a message shows up in the list and can become a reminder; sign-in codes, parcel tracking numbers and invoice amounts are shown as cards. All detected locally by patterns.
+- **Optional assistant** (off by default): summarise a conversation, suggest a reply, translate a message, rewrite the text you selected (fix, shorter, more formal, friendlier), search in plain language. It talks to a language model through the "chat completions" interface: a model running on your computer (Ollama, LM Studio…), or an online service with your own key if you choose so. Nothing is sent anywhere until you click an assistant button.
+- **Priority senders**: flagged in the list and notified even during quiet hours.
+- **Settings backup**: export and import rules, signatures, templates and appearance as a file (no password or key inside).
+- **Mute a conversation** (its next messages are archived silently), **private notes** on a conversation, **quiet hours** for notifications.
 - **Local copy**: the mailbox shows up instantly at launch, and messages you have already opened stay readable offline (kept on disk, capped at 400 MB per account).
 - **Automatic rules** on incoming mail (move, trash, mark as read, star) and one-click "Block this sender".
 - **Follow-up reminders**: get notified when a sent message is still unanswered after a few days.
 - **Calendar invitations** shown as a card: accept, decline or answer "maybe" (the organiser gets a standard iCalendar reply), or add the event to your calendar.
 - **Attachment viewer** for images and PDFs, per-sender sorting, message download (.eml), collapsible sidebar.
-- **Undo send** and **scheduled send**, **snooze** ("remind me later"), **reply templates**.
+- **Undo send** and **scheduled send**, **snooze** ("remind me later"), **reply templates** with the recipient's name filled in.
 - **Real-time** new mail (IMAP IDLE, polling fallback), native notification per message, unread badge on the tray and taskbar icons.
 - **Privacy**: tracking pixels removed and counted, real link destination shown on hover with a warning on misleading links, remote images blocked by default, mail rendered in a sandboxed frame without scripts, passwords kept in the system keychain, no telemetry.
 - **Rich editor**: headings, text colours, emojis, images inside the text, one signature per account.
@@ -97,6 +104,9 @@ src-tauri/
     snooze.rs           snoozed messages
     rules.rs            automatic rules on incoming mail
     followups.rs        reminders for sent messages left unanswered
+    senders.rs          new-sender detection and inbox cleanup
+    insights.rs         deadlines, sign-in codes, parcels and invoices found in messages
+    assist.rs           optional assistant (local or online language model)
     contacts.rs         address book built from mail
 web/src/                interface (React + TypeScript, Vite)
 ```
