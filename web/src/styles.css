@@ -784,7 +784,8 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .cleanup-who strong, .cleanup-who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cleanup-who strong { font-weight: 600; font-size: 13.5px; }
 .cleanup-count { min-width: 44px; text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
-.cleanup-actions { display: flex; gap: 2px; }
+/* Largeur fixe : le nombre de messages reste aligné, avec ou sans bouton de désabonnement. */
+.cleanup-actions { display: flex; justify-content: flex-end; gap: 2px; width: 150px; flex: none; }
 
 /* ---- Note privée, conversation ignorée, heures calmes ------------------------------ */
 .thread-note { width: 100%; margin-bottom: 14px; padding: 9px 12px; border: 1px solid color-mix(in oklab, var(--star) 45%, var(--line)); border-radius: var(--radius); background: color-mix(in oklab, var(--star) 9%, var(--surface)); color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.5; resize: vertical; }
