@@ -1,5 +1,5 @@
 import type {
-  AccountInfo, Address, Bootstrap, Discovery, Followup, ServerConfig, Draft, Folder, ListFilter, MailAction, Message, MessagePage, MessageSummary, OutboxJob, SearchGroup, Settings, Snooze,
+  AccountInfo, Address, Bootstrap, Discovery, Followup, ServerConfig, Draft, Folder, ListFilter, MailAction, Message, MessagePage, MessageSummary, OutboxJob, SearchGroup, SenderStat, Settings, Snooze,
 } from './types';
 import { t } from './i18n';
 
@@ -133,6 +133,21 @@ export const api = {
     request('POST', '/invite/reply', { folder: realFolder(m.folder), uid: m.uid, index, response }, m.account),
   followups: () => request<Followup[]>('GET', '/followups'),
   removeFollowup: (id: string) => request('DELETE', `/followups?${qs({ id })}`),
+  /** Grand ménage : expéditeurs de la boîte de réception, par volume. */
+  senders: () => request<SenderStat[]>('GET', '/senders'),
+  trashSender: (address: string) => request<{ count: number }>('POST', '/senders/trash', { address }),
+
+  // Assistant (désactivé par défaut). Les messages sont désignés par leur dossier et leur uid réels.
+  assistKey: (key: string) => request<{ assistKey: boolean }>('PUT', '/assist/key', { key }),
+  assistTest: () => request<{ answer: string }>('POST', '/assist/test'),
+  summarize: (messages: MessageSummary[], account?: string) =>
+    request<{ text: string }>('POST', '/assist/summarize', { messages: messages.map((m) => ({ folder: realFolder(m.folder), uid: locate(m.uid).uid })) }, account),
+  suggestReply: (messages: MessageSummary[], hint: string, account?: string) =>
+    request<{ text: string }>('POST', '/assist/reply', { messages: messages.map((m) => ({ folder: realFolder(m.folder), uid: locate(m.uid).uid })), hint }, account),
+  smartSearch: (q: string) => request<{ query: string }>('POST', '/assist/search', { q }),
+  translate: (m: Message) => request<{ text: string }>('POST', '/assist/translate', { messages: [{ folder: realFolder(m.folder), uid: m.uid }] }, m.account),
+  rewrite: (text: string, style: 'fix' | 'shorter' | 'formal' | 'friendly') => request<{ text: string }>('POST', '/assist/rewrite', { q: text, hint: style }),
+
   installUpdate: () => request('POST', '/update/install'),
   checkUpdate: () => request<{ version: string | null }>('POST', '/update/check'),
   /** Applique les règles aux messages déjà reçus (dry : compte seulement). */

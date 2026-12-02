@@ -24,6 +24,7 @@ const loadSettings = () => import('./components/SettingsDialog');
 const Composer = lazy(() => loadComposer().then((m) => ({ default: m.Composer })));
 const SettingsDialog = lazy(() => loadSettings().then((m) => ({ default: m.SettingsDialog })));
 const ShortcutsDialog = lazy(() => loadSettings().then((m) => ({ default: m.ShortcutsDialog })));
+const CleanupDialog = lazy(() => import('./components/CleanupDialog').then((m) => ({ default: m.CleanupDialog })));
 const CommandPalette = lazy(() => import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })));
 
 const ACCOUNT_KEY = 'sidmail.account';
@@ -103,7 +104,7 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
   const mailbox = useMailbox(boot.special);
   const { folder, folders, openUid, setOpenUid, act } = mailbox;
   const [composer, setComposer] = useState<{ key: number; draft: Draft } | null>(null);
-  const [dialog, setDialog] = useState<'settings' | 'shortcuts' | 'palette' | 'addAccount' | null>(null);
+  const [dialog, setDialog] = useState<'settings' | 'shortcuts' | 'palette' | 'addAccount' | 'cleanup' | null>(null);
   const [accounts, setAccounts] = useState<AccountInfo[]>(boot.accounts ?? []);
   const refreshAccounts = useCallback(() => { api.accounts().then(setAccounts).catch(() => {}); }, []);
   useEffect(refreshAccounts, [refreshAccounts]);
@@ -420,6 +421,15 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
     '[': toggleCollapsed,
   });
 
+  const assistOn = !!settings.assist && settings.assist.mode !== 'off';
+  /** Les prochains messages de cette adresse iront directement à la corbeille. */
+  const blockSender = async (address: string) => {
+        const from = address.toLowerCase();
+        if ((settings.rules ?? []).some((r) => r.action === 'trash' && r.from.toLowerCase() === from && !r.subject)) { toast(t('{address} est déjà bloqué', { address })); return; }
+        await saveSettings({ rules: [...(settings.rules ?? []), { id: crypto.randomUUID(), enabled: true, from, to: '', subject: '', action: 'trash', folder: '', account: '' }] });
+        toast(t('{address} bloqué : ses prochains messages iront à la corbeille', { address }));
+  };
+
   const label = (path: string) => {
     const f = folders.find((x) => x.path === path);
     return f ? folderLabel(f, special) : path;
@@ -498,6 +508,12 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
           category={sorted ? category : null}
           categoryUnread={categoryUnread}
           onCategory={setCategory}
+          onCleanup={() => setDialog('cleanup')}
+          notes={settings.notes ?? {}}
+          vips={settings.vips ?? []}
+          onSmartSearch={assistOn ? async (request) => {
+            try { return (await api.smartSearch(request)).query; } catch (e) { toast((e as Error).message, { tone: 'error', duration: 8000 }); throw e; }
+          } : undefined}
           onSaveSearch={async (query) => {
             const name = await prompt({ title: t('Enregistrer cette recherche'), initial: query, placeholder: t('Nom de la recherche'), confirmLabel: t('Enregistrer') });
             if (name) saveSettings({ savedSearches: [...(settings.savedSearches ?? []).filter((s) => s.query !== query), { name, query }] });
@@ -529,13 +545,33 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
             saveSettings({ senderCategories: { ...settings.senderCategories, [address.toLowerCase()]: cat } });
             toast(t('Classement enregistré pour {address}', { address }));
           }}
-          onBlockSender={async (address) => {
-            const from = address.toLowerCase();
-            if ((settings.rules ?? []).some((r) => r.action === 'trash' && r.from.toLowerCase() === from && !r.subject)) { toast(t('{address} est déjà bloqué', { address })); return; }
-            await saveSettings({ rules: [...(settings.rules ?? []), { id: crypto.randomUUID(), enabled: true, from, to: '', subject: '', action: 'trash', folder: '', account: '' }] });
-            toast(t('{address} bloqué : ses prochains messages iront à la corbeille', { address }));
-          }}
+          onBlockSender={blockSender}
           onCreateRule={(address) => { setRuleFrom(address); setDialog('settings'); }}
+          assist={assistOn}
+          onToggleVip={(address) => {
+            const a = address.toLowerCase();
+            const list = settings.vips ?? [];
+            const on = !list.includes(a);
+            saveSettings({ vips: on ? [...list, a] : list.filter((x) => x !== a) });
+            toast(on ? t('{address} est prioritaire : signalé dans la liste, notifié même pendant les heures calmes', { address }) : t("{address} n'est plus prioritaire", { address }), { duration: 6000 });
+          }}
+          onNote={(key, text) => {
+            const notes = { ...settings.notes };
+            if (text) notes[key] = text; else delete notes[key];
+            saveSettings({ notes });
+          }}
+          onMute={(key, subject) => {
+            const list = settings.mutedThreads ?? [];
+            if (list.some((m) => m.key === key)) {
+              saveSettings({ mutedThreads: list.filter((m) => m.key !== key) });
+              toast(t("La conversation n'est plus ignorée"));
+              return;
+            }
+            saveSettings({ mutedThreads: [...list, { key, subject }] });
+            toast(t('Conversation ignorée : ses prochains messages seront archivés sans notification.'), { duration: 6000 });
+            // Seuls les messages de la boîte de réception sont rangés (pas ceux d'Envoyés, de la corbeille…).
+            if (kind === 'inbox') act('archive', threadUids());
+          }}
           onMailto={(to, subject) => composeNew([to], subject)}
           onTrustSender={(address) => saveSettings({ trustedSenders: [...new Set([...settings.trustedSenders, address])] })}
           onBack={() => setOpenUid(null)}
@@ -564,10 +600,11 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
           onSaveTemplate={(t) => saveSettings({ templates: [...settings.templates, t] })}
           accounts={accounts}
           defaultAccount={accountId}
+          assist={assistOn}
         />
       )}
       {dialog === 'settings' && (
-        <SettingsDialog user={user} native={!!boot.native} accountId={accountId} version={boot.version} ruleFrom={ruleFrom} settings={settings} folders={folders} special={special} onSave={saveSettings} onClose={() => { setDialog(null); setRuleFrom(null); }}
+        <SettingsDialog user={user} native={!!boot.native} accountId={accountId} version={boot.version} assistKey={boot.assistKey} ruleFrom={ruleFrom} settings={settings} folders={folders} special={special} onSave={saveSettings} onClose={() => { setDialog(null); setRuleFrom(null); }}
           accounts={accounts}
           onAddAccount={() => setDialog('addAccount')}
           onRemoveAccount={async (id) => {
@@ -579,6 +616,15 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
         <ModalShell onClose={() => setDialog(null)}>
           <AccountSetup onCancel={() => setDialog(null)} onDone={(id) => { setDialog(null); toast(t('Compte ajouté')); onSwitchAccount(id); }} />
         </ModalShell>
+      )}
+      {dialog === 'cleanup' && (
+        <CleanupDialog
+          onClose={() => setDialog(null)}
+          onShow={(address) => { mailbox.openFolder('INBOX'); mailbox.setQuery(`de:${address}`); setOpenUid(null); }}
+          onBlock={blockSender}
+          onMailto={(to, subject) => composeNew([to], subject)}
+          onChanged={() => { mailbox.load(); mailbox.refreshFolders(); }}
+        />
       )}
       {dialog === 'palette' && (
         <CommandPalette
@@ -592,6 +638,7 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
           onOpenResult={openSummary}
           onSettings={() => setDialog('settings')}
           onShortcuts={() => setDialog('shortcuts')}
+          onCleanup={() => setDialog('cleanup')}
           onSettingsChange={saveSettings}
         />
       )}

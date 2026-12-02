@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BellRing, CalendarClock, ChevronDown, FileText, Maximize2, Minimize2, Minus, Paperclip, Save, Send, Trash2, X } from 'lucide-react';
+import { BellRing, CalendarClock, ChevronDown, FileText, Sparkles, Maximize2, Minimize2, Minus, Paperclip, Save, Send, Trash2, X } from 'lucide-react';
 import type { Editor } from '@tiptap/react';
 import { api } from '../api';
 import { cx, fileSize, fileToAttachment } from '../lib/format';
@@ -27,9 +27,11 @@ interface Props {
   onSaveTemplate: (t: Template) => void;
   accounts: AccountInfo[];
   defaultAccount: string | null;
+  /** Assistant activé : reformulation du texte sélectionné. */
+  assist: boolean;
 }
 
-export function Composer({ initial, settings, onClose, onSent, onDraftSaved, onSaveTemplate, accounts, defaultAccount }: Props) {
+export function Composer({ initial, settings, onClose, onSent, onDraftSaved, onSaveTemplate, accounts, defaultAccount, assist }: Props) {
   const { toast, confirm, pickDate, prompt } = useFeedback();
   const [draft, setDraft] = useState<Draft>({ ...initial, fromAccount: initial.fromAccount ?? defaultAccount ?? undefined });
   const [showCc, setShowCc] = useState(initial.cc.length > 0);
@@ -108,7 +110,38 @@ export function Composer({ initial, settings, onClose, onSent, onDraftSaved, onS
   const insertTemplate = (t: Template) => {
     const editor = editorRef.current;
     if (!editor) return;
-    editor.chain().focus().insertContent(t.html).run();
+    // Variables : {prénom} et {nom} du premier destinataire (ou de son adresse si son nom est inconnu).
+    const first = latest.current.to[0];
+    const full = (first?.name || first?.address.split('@')[0] || '').trim();
+    const [given, ...rest] = full.split(/\s+/);
+    const html = t.html
+      .replace(/\{(?:prénom|prenom|first name)\}/gi, given || '')
+      .replace(/\{(?:nom|last name|name)\}/gi, rest.join(' ') || given || '');
+    editor.chain().focus().insertContent(html).run();
+  };
+
+  /** Reformule le texte sélectionné (assistant) et le remplace sur place. */
+  const [rewriting, setRewriting] = useState(false);
+  const rewrite = async (style: 'fix' | 'shorter' | 'formal' | 'friendly') => {
+    const editor = editorRef.current;
+    if (!editor || rewriting) return;
+    const { from, to } = editor.state.selection;
+    const text = editor.state.doc.textBetween(from, to, '\n').trim();
+    if (!text) { toast(t("Sélectionne d'abord le texte à reformuler"), { tone: 'error' }); return; }
+    setRewriting(true);
+    // Le texte est figé pendant l'attente : la réponse remplace exactement ce qui était sélectionné.
+    editor.setEditable(false);
+    try {
+      const out = (await api.rewrite(text, style)).text;
+      editor.setEditable(true);
+      const esc = (v: string) => v.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
+      editor.chain().focus().insertContentAt({ from, to }, out.split(/\n+/).filter(Boolean).map((p) => `<p>${esc(p)}</p>`).join('')).run();
+    } catch (e) {
+      toast((e as Error).message, { tone: 'error', duration: 8000 });
+    } finally {
+      editor.setEditable(true);
+      setRewriting(false);
+    }
   };
 
   const saveAsTemplate = async () => {
@@ -308,6 +341,19 @@ export function Composer({ initial, settings, onClose, onSent, onDraftSaved, onS
                 align="left"
                 up
               />
+              {assist && (
+                <Menu
+                  trigger={(open) => (rewriting ? <span className="icon-btn"><Spinner size={15} /></span> : <IconButton icon={Sparkles} label={t('Reformuler le texte sélectionné')} onClick={open} />)}
+                  items={[
+                    { label: t('Corriger les fautes'), onSelect: () => rewrite('fix') },
+                    { label: t('Plus court'), onSelect: () => rewrite('shorter') },
+                    { label: t('Plus formel'), onSelect: () => rewrite('formal') },
+                    { label: t('Plus chaleureux'), onSelect: () => rewrite('friendly') },
+                  ]}
+                  align="left"
+                  up
+                />
+              )}
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
               {!!draft.followUpDays && (
                 <button type="button" className="pill pill-follow" title={t('Ne plus me prévenir')} onClick={() => update({ followUpDays: null })}>

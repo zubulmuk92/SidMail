@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlarmClock, Archive, Ban, Bell, Filter, CalendarDays, ChevronsDownUp, ChevronsUpDown, Printer, MapPin, ShieldCheck, ChevronLeft, ChevronRight, Code, Copy, Maximize2, Newspaper, PenSquare, Search, User, X, Moon, Send, Sun, ArrowLeft, Download, Eye, File, FileArchive, FileImage, FileText, FolderInput, Forward, ImageOff,
+  AlarmClock, Archive, Ban, Bell, BellOff, Crown, Filter, Hourglass, KeyRound, Languages, Package, Receipt, Sparkles, StickyNote, CalendarDays, ChevronsDownUp, ChevronsUpDown, Printer, MapPin, ShieldCheck, ChevronLeft, ChevronRight, Code, Copy, Maximize2, Newspaper, PenSquare, Search, User, X, Moon, Send, Sun, ArrowLeft, Download, Eye, File, FileArchive, FileImage, FileText, FolderInput, Forward, ImageOff,
   Inbox, Mail, MailX, MoreHorizontal, OctagonAlert, Reply, ReplyAll, Star, Trash2, Undo2,
 } from 'lucide-react';
 import { api, UNIFIED } from '../api';
@@ -9,7 +9,7 @@ import { cx, displayName, fileSize, folderKind, folderLabel, fullAddress, isDark
 import { misleadingLink, stripTrackers } from '../lib/privacy';
 import { snoozePresets } from '../lib/schedule';
 import type { ThreadRow } from '../lib/threads';
-import type { Address, Attachment, Category, Folder, Invite, Message, MessageSummary, Settings, SpecialFolders } from '../types';
+import type { Address, Attachment, Card, Category, Folder, Invite, Message, MessageSummary, Settings, SpecialFolders } from '../types';
 import { useFeedback } from './feedback';
 import { Avatar, IconButton, Menu, Spinner } from './ui';
 import { locale, t, tn } from '../i18n';
@@ -44,13 +44,28 @@ interface Props {
   onBlockSender: (address: string) => void;
   /** Ouvre les réglages sur une nouvelle règle pour cet expéditeur. */
   onCreateRule: (address: string) => void;
+  /** Assistant activé (résumé de la conversation, réponse proposée). */
+  assist: boolean;
+  /** Ignore (ou cesse d'ignorer) la conversation : ses prochains messages seront archivés sans notification. */
+  onMute: (key: string, subject: string) => void;
+  /** Enregistre la note privée de la conversation (vide : supprimée). */
+  onNote: (key: string, text: string) => void;
+  /** Marque (ou démarque) cet expéditeur comme prioritaire. */
+  onToggleVip: (address: string) => void;
 }
 
 export function Reader(props: Props) {
   const { folder, openUid, row, fallback, folders, special, settings } = props;
-  const { pickDate } = useFeedback();
+  const { pickDate, toast } = useFeedback();
+  const [summary, setSummary] = useState<string | null>(null);
+  const [summarizing, setSummarizing] = useState(false);
   const kind = folderKind(folder, special);
   const opened = row?.messages.find((m) => m.uid === openUid) ?? fallback;
+  const noteKey = opened?.threadKey ?? '';
+  const savedNote = settings.notes?.[noteKey] ?? '';
+  const [note, setNote] = useState(savedNote);
+  const [noteOpen, setNoteOpen] = useState(!!savedNote);
+  const muted = !!settings.mutedThreads?.some((m) => m.key === noteKey);
 
   // Base immédiate (messages du fil déjà dans la liste), complétée par le fil complet du serveur.
   const base = useMemo(() => (row ? [...row.messages].reverse() : opened ? [opened] : []), [row, opened]);
@@ -109,8 +124,20 @@ export function Reader(props: Props) {
         {kind === 'junk'
           ? <IconButton icon={Inbox} label={t('Pas un spam')} onClick={() => props.onAction('notspam')} />
           : <IconButton icon={OctagonAlert} label={t('Signaler comme spam')} onClick={() => props.onAction('spam')} />}
+        {noteKey && !noteKey.startsWith('uid:') && <IconButton icon={StickyNote} label={t('Note privée')} active={noteOpen} onClick={() => setNoteOpen((o) => !o || !!note)} />}
+        {noteKey && !noteKey.startsWith('uid:') && (
+          <IconButton icon={BellOff} label={muted ? t('Ne plus ignorer la conversation') : t('Ignorer la conversation')} active={muted} onClick={() => props.onMute(noteKey, opened?.subject ?? '')} />
+        )}
         <span className="spacer" />
         {loadingThread && <Spinner size={14} />}
+        {props.assist && (summarizing
+          ? <span className="icon-btn"><Spinner size={15} /></span>
+          : (
+            <IconButton icon={Sparkles} label={t('Résumer la conversation')} onClick={async () => {
+              setSummarizing(true);
+              try { setSummary((await api.summarize(thread, opened?.account)).text); } catch (e) { toast((e as Error).message, { tone: 'error', duration: 8000 }); } finally { setSummarizing(false); }
+            }} />
+          ))}
         {isDarkTheme() && (
           <IconButton icon={settings.darkMails === false ? Moon : Sun} label={settings.darkMails === false ? t('Assombrir les mails') : t('Afficher les mails sur fond clair')} onClick={props.onToggleDarkMails} />
         )}
@@ -129,6 +156,26 @@ export function Reader(props: Props) {
             <Star size={20} strokeWidth={1.8} />
           </button>
         </div>
+
+        {muted && <p className="notice muted-notice"><BellOff size={14} /> {t('Conversation ignorée : ses prochains messages seront archivés sans notification.')}</p>}
+        {noteOpen && (
+          <textarea
+            className="thread-note"
+            rows={Math.min(6, Math.max(2, note.split('\n').length))}
+            placeholder={t('Note privée sur cette conversation (visible de toi seul, gardée sur ce PC)…')}
+            aria-label={t('Note privée')}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onBlur={() => { if (note.trim() !== savedNote) props.onNote(noteKey, note.trim()); if (!note.trim()) setNoteOpen(false); }}
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.blur(); } }}
+          />
+        )}
+        {summary && (
+          <div className="summary" role="status">
+            <div className="summary-head"><Sparkles size={14} /> {t('Résumé')}<span className="spacer" /><IconButton icon={X} label={t('Fermer')} size={14} onClick={() => setSummary(null)} /></div>
+            {summary.split('\n').filter((l) => l.trim()).map((l, i) => <p key={i}>{l}</p>)}
+          </div>
+        )}
 
         <Thread {...props} thread={thread} last={last} />
       </div>
@@ -189,6 +236,7 @@ function Thread(props: Props & { thread: MessageSummary[]; last: MessageSummary 
 }
 
 interface CardProps extends Props {
+  thread: MessageSummary[];
   summary: MessageSummary;
   expanded: boolean;
   isLast: boolean;
@@ -202,6 +250,8 @@ function MessageCard(props: CardProps) {
   const [error, setError] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [allowRemote, setAllowRemote] = useState(false);
+  const [translation, setTranslation] = useState<string | null>(null);
+  const [translating, setTranslating] = useState(false);
   // Pixels espions : retirés du contenu dans tous les cas, et comptés.
   const cleaned = useMemo(() => (msg?.html ? stripTrackers(msg.html) : { html: '', trackers: 0 }), [msg]);
 
@@ -277,6 +327,12 @@ function MessageCard(props: CardProps) {
               items={[
                 { label: t('Répondre à tous'), icon: ReplyAll, onSelect: () => props.onReply(msg, 'replyAll') },
                 { label: t('Transférer'), icon: Forward, onSelect: () => props.onReply(msg, 'forward') },
+                ...(props.assist ? [{
+                  label: t('Traduire'), icon: Languages, disabled: translating, onSelect: async () => {
+                    setTranslating(true);
+                    try { setTranslation((await api.translate(msg)).text); } catch (e) { toast((e as Error).message, { tone: 'error', duration: 8000 }); } finally { setTranslating(false); }
+                  },
+                }] : []),
                 ...(msg.from ? [
                   'sep' as const,
                   { label: t('Voir tous ses messages'), icon: Search, onSelect: () => props.onSearchSender(msg.from!.address) },
@@ -286,6 +342,7 @@ function MessageCard(props: CardProps) {
                   { label: t('Toujours classer dans Personnes'), icon: User, onSelect: () => props.onSetSenderCategory(msg.from!.address, 'person') },
                   { label: t('Toujours classer dans Newsletters'), icon: Newspaper, onSelect: () => props.onSetSenderCategory(msg.from!.address, 'newsletter') },
                   { label: t('Toujours classer dans Notifications'), icon: Bell, onSelect: () => props.onSetSenderCategory(msg.from!.address, 'notification') },
+                  { label: settings.vips?.includes(msg.from.address.toLowerCase()) ? t('Ne plus traiter comme prioritaire') : t('Expéditeur prioritaire'), icon: Crown, onSelect: () => props.onToggleVip(msg.from!.address) },
                   { label: t('Créer une règle pour cet expéditeur…'), icon: Filter, onSelect: () => props.onCreateRule(msg.from!.address) },
                   { label: t('Bloquer cet expéditeur'), icon: Ban, danger: true, onSelect: () => props.onBlockSender(msg.from!.address) },
                 ] : []),
@@ -316,6 +373,7 @@ function MessageCard(props: CardProps) {
       {msg && (
         <>
           {msg.invite && <InviteCard msg={msg} invite={msg.invite} user={props.user} />}
+          <Insights msg={msg} snoozed={folderKind(props.folder, special) === 'snoozed'} onRemind={(until) => props.onAction('snooze', { until })} />
 
           {(msg.unsubscribe || cleaned.trackers > 0 || (msg.hasRemoteContent && !remoteOk)) && (
             <div className="notices">
@@ -340,12 +398,21 @@ function MessageCard(props: CardProps) {
             </div>
           )}
 
+          {translating && <div className="card-loading"><Spinner size={16} /></div>}
+          {translation && (
+            <div className="summary" role="status">
+              <div className="summary-head"><Languages size={14} /> {t('Traduction')}<span className="spacer" /><IconButton icon={X} label={t('Fermer')} size={14} onClick={() => setTranslation(null)} /></div>
+              {translation.split('\n').filter((l) => l.trim()).map((l, i) => <p key={i}>{l}</p>)}
+            </div>
+          )}
+
           {msg.attachments.some((x) => x.index !== msg.invite?.index) && <Attachments msg={msg} />}
 
           <MailFrame message={msg} html={cleaned.html} allowRemote={remoteOk} dark={settings.darkMails !== false && isDarkTheme()} onMailto={(a) => props.onMailto(a)} />
 
           {isLast && (
-            <QuickReply msg={msg} onSend={props.onQuickReply} onExpand={props.onExpandReply} />
+            <QuickReply msg={msg} onSend={props.onQuickReply} onExpand={props.onExpandReply}
+              onSuggest={props.assist ? async (hint) => (await api.suggestReply(props.thread, hint, msg.account)).text : undefined} />
           )}
           {isLast && (
             <div className="reply-row">
@@ -510,9 +577,22 @@ function MailFrame({ message, html, allowRemote, dark, onMailto }: { message: Me
 }
 
 /** Réponse rapide : un champ en bas de la conversation, sans ouvrir la fenêtre de rédaction. */
-function QuickReply({ msg, onSend, onExpand }: { msg: Message; onSend: (m: Message, text: string) => Promise<void>; onExpand: (m: Message, text: string) => void }) {
+function QuickReply({ msg, onSend, onExpand, onSuggest }: {
+  msg: Message;
+  onSend: (m: Message, text: string) => Promise<void>;
+  onExpand: (m: Message, text: string) => void;
+  /** Assistant : propose une réponse ; ce qui est déjà écrit sert de consigne ("accepte poliment"). */
+  onSuggest?: (hint: string) => Promise<string>;
+}) {
+  const { toast } = useFeedback();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const suggest = async () => {
+    if (!onSuggest || suggesting) return;
+    setSuggesting(true);
+    try { setText(await onSuggest(text)); } catch (e) { toast((e as Error).message, { tone: 'error', duration: 8000 }); } finally { setSuggesting(false); }
+  };
   const send = async () => {
     if (!text.trim() || busy) return;
     setBusy(true);
@@ -524,7 +604,13 @@ function QuickReply({ msg, onSend, onExpand }: { msg: Message; onSend: (m: Messa
     }
   };
   return (
-    <div className={cx('quick-reply', text && 'active')}>
+    <div className={cx('quick-reply', text && 'active', onSuggest && 'with-suggest')}>
+      {onSuggest && (
+        <button type="button" className="suggest-btn" disabled={suggesting} onClick={suggest}
+          title={t('Propose une réponse. Écris d\'abord une consigne (« accepte poliment ») pour l\'orienter.')}>
+          {suggesting ? <Spinner size={13} /> : <Sparkles size={13} />} {t('Proposer une réponse')}
+        </button>
+      )}
       <textarea
         rows={text ? Math.min(10, Math.max(3, text.split('\n').length + 1)) : 1}
         placeholder={t('Répondre à {name}…', { name: displayName(msg.replyTo || msg.from) })}
@@ -558,6 +644,56 @@ function parseIcsDate(v: string): { date: Date; allDay: boolean } | null {
   if (m[4] === undefined) return { date: new Date(y, mo - 1, d), allDay: true };
   // Sans "Z", l'heure est prise comme heure locale (le fuseau précisé dans l'invitation n'est pas converti).
   return { date: m[7] ? new Date(Date.UTC(y, mo - 1, d, h, mi)) : new Date(y, mo - 1, d, h, mi), allDay: false };
+}
+
+/** Ce que le message contient d'utile en un coup d'œil : échéance, code de connexion, colis, facture. */
+function Insights({ msg, snoozed, onRemind }: { msg: Message; snoozed: boolean; onRemind: (until: number) => void }) {
+  const { toast } = useFeedback();
+  const cards = msg.cards ?? [];
+  if (!msg.deadline && !cards.length) return null;
+  const due = msg.deadline ? new Date(`${msg.deadline}T08:00`) : null;
+  const card = (c: Card, i: number) => {
+    if (c.kind === 'code') {
+      return (
+        <div key={i} className="insight">
+          <KeyRound size={16} />
+          <span>{t('Code de connexion')}</span>
+          <strong className="insight-code">{c.value}</strong>
+          <button type="button" className="btn" onClick={() => navigator.clipboard.writeText(c.value.replace(/[\s-]/g, '')).then(() => toast(t('Code copié'))).catch(() => {})}>{t('Copier')}</button>
+        </div>
+      );
+    }
+    if (c.kind === 'parcel') {
+      return (
+        <div key={i} className="insight">
+          <Package size={16} />
+          <span>{t('Colis {carrier}', { carrier: c.carrier })}</span>
+          <strong>{c.number}</strong>
+          <button type="button" className="btn" onClick={() => window.open(c.url, '_blank', 'noopener')}>{t('Suivre le colis')}</button>
+        </div>
+      );
+    }
+    return (
+      <div key={i} className="insight">
+        <Receipt size={16} />
+        <span>{t('Montant')}</span>
+        <strong>{c.amount}</strong>
+      </div>
+    );
+  };
+  return (
+    <div className="insights">
+      {due && (
+        <div className="insight insight-due">
+          <Hourglass size={16} />
+          <span>{t('Échéance')}</span>
+          <strong>{due.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</strong>
+          {!snoozed && due.getTime() > Date.now() && <button type="button" className="btn" onClick={() => onRemind(due.getTime())}>{t('Me le rappeler ce jour-là')}</button>}
+        </div>
+      )}
+      {cards.map(card)}
+    </div>
+  );
 }
 
 const RSVP = ['accepted', 'tentative', 'declined'] as const;

@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock, Folder as FolderIcon, Keyboard, MessagesSquare, Moon, PenSquare, Rows3, Search, Settings as SettingsIcon, Sun,
-  type LucideIcon,
-} from 'lucide-react';
+  type LucideIcon, Eraser } from 'lucide-react';
 import { api } from '../api';
 import { cx, displayName, folderLabel, normalize, shortDate } from '../lib/format';
 import type { Folder, MessageSummary, SearchGroup, Settings, SpecialFolders } from '../types';
@@ -28,6 +27,7 @@ interface Props {
   onOpenResult: (m: MessageSummary) => void;
   onSettings: () => void;
   onShortcuts: () => void;
+  onCleanup: () => void;
   onSettingsChange: (patch: Partial<Settings>) => void;
 }
 
@@ -57,6 +57,7 @@ export function CommandPalette(props: Props) {
       { id: 'theme', label: dark ? t('Passer en thème clair') : t('Passer en thème sombre'), icon: dark ? Sun : Moon, run: () => props.onSettingsChange({ theme: dark ? 'light' : 'dark' }) },
       { id: 'threads', label: settings.conversations ? t('Désactiver la vue conversations') : t('Activer la vue conversations'), icon: MessagesSquare, run: () => props.onSettingsChange({ conversations: !settings.conversations }) },
       { id: 'density', label: settings.density === 'compact' ? t('Affichage confortable') : t('Affichage compact'), icon: Rows3, run: () => props.onSettingsChange({ density: settings.density === 'compact' ? 'comfortable' : 'compact' }) },
+      { id: 'cleanup', label: t('Grand ménage'), icon: Eraser, run: props.onCleanup },
       { id: 'settings', label: t('Réglages'), icon: SettingsIcon, run: props.onSettings },
       { id: 'shortcuts', label: t('Raccourcis clavier'), icon: Keyboard, hint: '?', run: props.onShortcuts },
     );

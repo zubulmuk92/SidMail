@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Plus, Trash2, X } from 'lucide-react';
-import type { AccountInfo, Folder, Rule, Settings, SpecialFolders } from '../types';
+import type { AccountInfo, AssistConfig, Folder, Rule, Settings, SpecialFolders } from '../types';
 import { RESERVED_KEYS, SHORTCUT_ACTIONS, shortcutKeys } from '../lib/shortcuts';
 import { ACCENTS, cx, folderLabel } from '../lib/format';
 import { RichEditor } from './RichEditor';
@@ -14,6 +14,8 @@ interface Props {
   accounts: AccountInfo[];
   accountId: string | null;
   version?: string;
+  /** Une clé est déjà enregistrée pour le service en ligne de l'assistant. */
+  assistKey?: boolean;
   /** Ouvre la fenêtre sur une nouvelle règle déjà remplie avec cet expéditeur. */
   ruleFrom?: string | null;
   onAddAccount: () => void;
@@ -25,7 +27,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function SettingsDialog({ user, native, accounts, accountId, version, ruleFrom, onAddAccount, onRemoveAccount, settings, folders, special, onSave, onClose }: Props) {
+export function SettingsDialog({ user, native, accounts, accountId, version, assistKey, ruleFrom, onAddAccount, onRemoveAccount, settings, folders, special, onSave, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const [form, setForm] = useState<Settings>(() => (ruleFrom
     ? { ...settings, rules: [...(settings.rules ?? []), { id: crypto.randomUUID(), enabled: true, from: ruleFrom.toLowerCase(), to: '', subject: '', action: 'move', folder: '', account: accountId ?? '' }] }
@@ -68,6 +70,56 @@ export function SettingsDialog({ user, native, accounts, accountId, version, rul
       setWorking(false);
     }
   };
+  const assist: AssistConfig = form.assist ?? { mode: 'off', localUrl: 'http://localhost:11434/v1', localModel: 'llama3.2', onlineUrl: '', onlineModel: '' };
+  const setAssist = (patch: Partial<AssistConfig>) => set('assist', { ...assist, ...patch });
+  /** Clé saisie pour le service en ligne : rangée dans le coffre du système, jamais dans les réglages. */
+  const [keyDraft, setKeyDraft] = useState('');
+  const [hasKey, setHasKey] = useState(!!assistKey);
+  const [assistNote, setAssistNote] = useState('');
+  const saveKey = async () => {
+    if (!keyDraft.trim()) return;
+    setHasKey((await api.assistKey(keyDraft)).assistKey);
+    setKeyDraft('');
+  };
+  const removeKey = async () => {
+    try { setHasKey((await api.assistKey('')).assistKey); setAssistNote(t('Clé supprimée.')); } catch (e) { setAssistNote((e as Error).message); }
+  };
+  const testAssist = async () => {
+    setWorking(true);
+    setAssistNote(t('Essai en cours…'));
+    try {
+      await onSave({ assist });
+      await saveKey();
+      await api.assistTest();
+      setAssistNote(t('Le modèle répond : tout est prêt.'));
+    } catch (e) {
+      setAssistNote((e as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  };
+  /** Sauvegarde : les réglages (règles, signatures, réponses types…) dans un fichier, sans mot de passe ni clé. */
+  const importInput = useRef<HTMLInputElement>(null);
+  const [backupNote, setBackupNote] = useState('');
+  const exportSettings = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(form, null, 2)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sidmail-reglages.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  const importSettings = async (file: File) => {
+    try {
+      const data = JSON.parse(await file.text());
+      if (!data || typeof data !== 'object' || Array.isArray(data) || !('theme' in data)) throw new Error(t("Ce fichier n'est pas une sauvegarde de réglages SidMail."));
+      if (!window.confirm(t('Remplacer tes réglages actuels par ceux de ce fichier ?'))) return;
+      await onSave(data);
+      onClose();
+    } catch (e) {
+      setBackupNote((e as Error).message);
+    }
+  };
   /** Compte dont on modifie la signature ('' : signature par défaut). */
   const [sigFor, setSigFor] = useState('');
   const rules = form.rules ?? [];
@@ -82,7 +134,12 @@ export function SettingsDialog({ user, native, accounts, accountId, version, rul
     e.preventDefault();
     setSaving(true);
     if (!native && form.notifications && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
-    try { await onSave(form); onClose(); } finally { setSaving(false); }
+    try {
+      // Une clé qui ne s'enregistre pas ne doit pas faire perdre le reste des réglages.
+      try { await saveKey(); } catch (err) { setAssistNote((err as Error).message); await onSave(form); return; }
+      await onSave(form);
+      onClose();
+    } finally { setSaving(false); }
   };
 
   return (
@@ -205,6 +262,13 @@ export function SettingsDialog({ user, native, accounts, accountId, version, rul
             <input type="checkbox" checked={form.notifications} onChange={(e) => set('notifications', e.target.checked)} />
             <span>{t('Notifications de bureau pour les nouveaux messages')}</span>
           </label>
+          <div className="setting-inline quiet-hours">
+            <input type="checkbox" id="quiet" checked={!!form.quietHours} onChange={(e) => set('quietHours', e.target.checked)} />
+            <label htmlFor="quiet">{t('Heures calmes : aucune notification entre')}</label>
+            <input type="time" className="input" aria-label={t('Début des heures calmes')} value={form.quietFrom ?? '22:00'} disabled={!form.quietHours} onChange={(e) => set('quietFrom', e.target.value)} />
+            <span>{t('et')}</span>
+            <input type="time" className="input" aria-label={t('Fin des heures calmes')} value={form.quietTo ?? '07:00'} disabled={!form.quietHours} onChange={(e) => set('quietTo', e.target.value)} />
+          </div>
           <label className="setting setting-inline">
             <input type="checkbox" checked={!!form.archiveAfterReply} onChange={(e) => set('archiveAfterReply', e.target.checked)} />
             <span>{t('Archiver un message après y avoir répondu')}</span>
@@ -258,7 +322,7 @@ export function SettingsDialog({ user, native, accounts, accountId, version, rul
 
         <section className="settings-section">
           <h3>{t('Réponses types')}</h3>
-          <p className="muted">{t('Insérées depuis le bouton « Réponses types » de la fenêtre de rédaction.')}</p>
+          <p className="muted">{t('Insérées depuis le bouton « Réponses types » de la fenêtre de rédaction.')} {t('Écris {prénom} ou {nom} : ils sont remplacés par ceux du destinataire.')}</p>
           {form.templates.map((tpl, i) => (
             <div key={tpl.id} className="template-edit">
               <div className="template-head">
@@ -306,6 +370,36 @@ export function SettingsDialog({ user, native, accounts, accountId, version, rul
           </section>
         )}
 
+        {(form.vips ?? []).length > 0 && (
+          <section className="settings-section">
+            <h3>{t('Expéditeurs prioritaires')}</h3>
+            <p className="muted">{t('Signalés dans la liste et notifiés même pendant les heures calmes.')}</p>
+            <ul className="trusted">
+              {(form.vips ?? []).map((a) => (
+                <li key={a}>
+                  <span>{a}</span>
+                  <IconButton icon={X} label={t('Retirer')} size={14} onClick={() => set('vips', (form.vips ?? []).filter((x) => x !== a))} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {(form.mutedThreads ?? []).length > 0 && (
+          <section className="settings-section">
+            <h3>{t('Conversations ignorées')}</h3>
+            <p className="muted">{t('Leurs nouveaux messages sont archivés sans notification.')}</p>
+            <ul className="trusted">
+              {(form.mutedThreads ?? []).map((m) => (
+                <li key={m.key}>
+                  <span>{m.subject || t('(sans objet)')}</span>
+                  <IconButton icon={X} label={t('Retirer')} size={14} onClick={() => set('mutedThreads', (form.mutedThreads ?? []).filter((x) => x.key !== m.key))} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {form.trustedSenders.length > 0 && (
           <section className="settings-section">
             <h3>{t('Expéditeurs de confiance')}</h3>
@@ -321,6 +415,48 @@ export function SettingsDialog({ user, native, accounts, accountId, version, rul
           </section>
         )}
 
+        <section className="settings-section">
+          <h3>{t('Assistant')}</h3>
+          <p className="muted">{t("Résume une conversation, propose une réponse, comprend une recherche en langage naturel. Facultatif et désactivé par défaut : il a besoin d'un modèle de langage.")}</p>
+          <div className="setting">
+            <span>{t('Modèle utilisé')}</span>
+            <div className="segmented">
+              {([['off', t('Désactivé')], ['local', t('Sur ce PC')], ['online', t('Service en ligne')]] as const).map(([v, l]) => (
+                <button key={v} type="button" className={cx(assist.mode === v && 'active')} onClick={() => setAssist({ mode: v })}>{l}</button>
+              ))}
+            </div>
+          </div>
+          {assist.mode === 'local' && (
+            <>
+              <p className="muted">{t("Aucun message ne quitte ce PC. Il faut un logiciel de modèles local compatible « chat completions », par exemple Ollama, et un modèle déjà téléchargé.")}</p>
+              <div className="assist-fields">
+                <label className="setting"><span>{t('Adresse')}</span><input className="input" value={assist.localUrl} onChange={(e) => setAssist({ localUrl: e.target.value })} /></label>
+                <label className="setting"><span>{t('Modèle')}</span><input className="input" value={assist.localModel} onChange={(e) => setAssist({ localModel: e.target.value })} /></label>
+              </div>
+            </>
+          )}
+          {assist.mode === 'online' && (
+            <>
+              <p className="notice assist-warning">{t("Attention : le texte des conversations que tu fais résumer, ou auxquelles tu demandes une réponse, est envoyé au service indiqué ci-dessous. Rien n'est envoyé tant que tu ne cliques pas sur un bouton de l'assistant.")}</p>
+              <div className="assist-fields">
+                <label className="setting"><span>{t('Adresse du service (https)')}</span><input className="input" placeholder="https://…/v1" value={assist.onlineUrl} onChange={(e) => setAssist({ onlineUrl: e.target.value })} /></label>
+                <label className="setting"><span>{t('Modèle')}</span><input className="input" value={assist.onlineModel} onChange={(e) => setAssist({ onlineModel: e.target.value })} /></label>
+              </div>
+              <label className="setting">
+                <span>{t('Clé du service')}</span>
+                <input className="input" type="password" autoComplete="off" placeholder={hasKey ? t('Clé enregistrée (laisser vide pour la garder)') : t('Ta clé personnelle')} value={keyDraft} onChange={(e) => setKeyDraft(e.target.value)} />
+              </label>
+            </>
+          )}
+          {assist.mode !== 'off' && (
+            <div className="about-line">
+              <button type="button" className="btn" disabled={working} onClick={testAssist}>{t('Essayer')}</button>
+              {assist.mode === 'online' && hasKey && <button type="button" className="link-btn danger-link" onClick={removeKey}>{t('Supprimer la clé enregistrée')}</button>}
+              {assistNote && <span className="muted small" role="status">{assistNote}</span>}
+            </div>
+          )}
+        </section>
+
         {native && (
           <section className="settings-section">
             <h3>{t('À propos')}</h3>
@@ -330,6 +466,13 @@ export function SettingsDialog({ user, native, accounts, accountId, version, rul
               <a className="link-btn" href="https://github.com/zubulmuk92/SidMail" target="_blank" rel="noreferrer">GitHub</a>
             </div>
             {updateNote && <p className="muted small" role="status">{updateNote}</p>}
+            <div className="about-line backup-line">
+              <span>{t('Sauvegarde des réglages')}</span>
+              <button type="button" className="btn" onClick={exportSettings}>{t('Exporter')}</button>
+              <button type="button" className="btn" onClick={() => importInput.current?.click()}>{t('Importer…')}</button>
+              <input ref={importInput} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importSettings(f); }} />
+            </div>
+            <p className="muted small">{backupNote || t("Règles, signatures, réponses types, apparence. Ni mot de passe ni clé n'y figurent.")}</p>
           </section>
         )}
 

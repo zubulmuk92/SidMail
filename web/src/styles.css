@@ -754,3 +754,46 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .rule-run { margin-left: 8px; }
 .rule-note { margin: 10px 0 0; }
 .about-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 13.5px; }
+
+/* ---- Nouvel expéditeur, échéance ------------------------------------------------- */
+.new-sender { flex: none; margin-left: 6px; padding: 0 6px; height: 17px; display: inline-flex; align-items: center; border-radius: 5px; background: color-mix(in oklab, var(--star) 18%, var(--surface)); color: color-mix(in oklab, var(--star) 70%, var(--text)); font-size: 10.5px; font-weight: 650; letter-spacing: .02em; }
+.row-deadline { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; height: 18px; border-radius: 5px; background: color-mix(in oklab, var(--danger) 12%, var(--surface)); color: var(--danger); font-size: 11px; font-weight: 600; white-space: nowrap; }
+
+/* ---- Cartes en tête de message ---------------------------------------------------- */
+.insights { display: grid; gap: 6px; margin-bottom: 14px; }
+.insight { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); font-size: 13px; color: var(--text-2); }
+.insight strong { color: var(--text); font-weight: 600; }
+.insight .btn { margin-left: auto; }
+.insight-code { font-size: 18px; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+.insight-due svg, .insight-due strong { color: var(--danger); }
+
+/* ---- Assistant --------------------------------------------------------------------- */
+.summary { margin-bottom: 16px; padding: 10px 14px 12px; border: 1px solid color-mix(in oklab, var(--accent) 30%, var(--line)); border-radius: var(--radius); background: color-mix(in oklab, var(--accent) 6%, var(--surface)); }
+.summary-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--accent); font-size: 12.5px; font-weight: 650; }
+.summary p { margin: 3px 0; line-height: 1.5; }
+.suggest-btn { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 6px 2px; padding: 3px 8px; border: 0; border-radius: 6px; background: none; color: var(--accent); font-size: 12.5px; font-weight: 550; }
+.suggest-btn:hover { background: var(--hover); }
+.assist-fields { display: grid; grid-template-columns: 1.4fr 1fr; gap: 0 10px; }
+.assist-warning { margin: 0 0 12px; line-height: 1.5; color: var(--text); background: color-mix(in oklab, var(--star) 14%, var(--surface)); }
+
+/* ---- Grand ménage ------------------------------------------------------------------- */
+.cleanup-wait { display: grid; place-items: center; padding: 40px 0; }
+.cleanup-list { margin: 10px 0 0; padding: 0; list-style: none; max-height: min(56vh, 520px); overflow-y: auto; }
+.cleanup-row { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.cleanup-who { flex: 1; min-width: 0; display: grid; }
+.cleanup-who strong, .cleanup-who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cleanup-who strong { font-weight: 600; font-size: 13.5px; }
+.cleanup-count { min-width: 44px; text-align: right; font-weight: 650; font-variant-numeric: tabular-nums; }
+.cleanup-actions { display: flex; gap: 2px; }
+
+/* ---- Note privée, conversation ignorée, heures calmes ------------------------------ */
+.thread-note { width: 100%; margin-bottom: 14px; padding: 9px 12px; border: 1px solid color-mix(in oklab, var(--star) 45%, var(--line)); border-radius: var(--radius); background: color-mix(in oklab, var(--star) 9%, var(--surface)); color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.5; resize: vertical; }
+.thread-note:focus { outline: 2px solid color-mix(in oklab, var(--star) 60%, transparent); outline-offset: 0; }
+.row-note { display: inline-flex; color: var(--star); }
+.muted-notice { margin: 0 0 14px; }
+.quiet-hours { flex-wrap: wrap; cursor: default; }
+.quiet-hours .input { width: 104px; margin: 0; height: 30px; }
+
+/* ---- Expéditeur prioritaire, sauvegarde ----------------------------------------- */
+.vip { flex: none; display: inline-flex; margin-left: 5px; color: var(--star); }
+.backup-line { margin-top: 14px; }

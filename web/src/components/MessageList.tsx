@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlarmClock, Archive, Bookmark, CheckCheck, FolderInput, Inbox, Mail, MailOpen, Menu as MenuIcon, OctagonAlert, Paperclip,
+  AlarmClock, Archive, Bookmark, CheckCheck, Eraser, FolderInput, Crown, Hourglass, Sparkles, StickyNote, Inbox, Mail, MailOpen, Menu as MenuIcon, OctagonAlert, Paperclip,
   RefreshCw, Reply, Search, Star, Trash2, Undo2, X,
 } from 'lucide-react';
 import type { ActOptions, ListAction, Mailbox } from '../hooks/useMailbox';
@@ -39,6 +39,13 @@ interface Props {
   /** Étiquette de chaque compte, affichée sur les lignes de la vue unifiée. */
   accountLabels: Record<string, { short: string; user: string; hue: number }>;
   onSaveSearch: (query: string) => void;
+  onCleanup: () => void;
+  /** Notes privées, par clé de conversation. */
+  notes: Record<string, string>;
+  /** Expéditeurs prioritaires. */
+  vips: string[];
+  /** Assistant activé : traduit une demande en langage naturel en recherche. */
+  onSmartSearch?: (request: string) => Promise<string>;
 }
 
 const CATEGORIES: { value: Category | ''; label: string }[] = [
@@ -53,6 +60,7 @@ export function MessageList(props: Props) {
   const { folder, folders, selected, setSelected, openUid, loading, loadingMore, error, hasMore, total, filter } = mailbox;
   const { pickDate } = useFeedback();
   const [draftQuery, setDraftQuery] = useState(mailbox.query);
+  const [thinking, setThinking] = useState(false);
   const anchor = useRef<string | null>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -175,6 +183,7 @@ export function MessageList(props: Props) {
           <h1>{unified ? t('Toutes les boîtes') : current ? folderLabel(current, special) : folder}</h1>
           <span className="muted count">{total.toLocaleString(locale())}</span>
           <span className="spacer" />
+          {kind === 'inbox' && !unified && <IconButton icon={Eraser} label={t('Grand ménage')} size={16} onClick={props.onCleanup} />}
           <IconButton icon={RefreshCw} label={t('Actualiser')} size={16} onClick={() => { mailbox.load(); mailbox.refreshFolders(); }} />
           {(kind === 'custom' || kind === 'inbox') && (
             <IconButton icon={CheckCheck} label={t('Tout marquer comme lu')} size={16}
@@ -215,6 +224,15 @@ export function MessageList(props: Props) {
           {draftQuery
             ? (
               <>
+                {props.onSmartSearch && !/[:"]/.test(draftQuery) && draftQuery.trim().includes(' ') && (
+                  <button type="button" className="icon-btn icon-btn-sm" disabled={thinking} title={t('Chercher en langage naturel')} aria-label={t('Chercher en langage naturel')}
+                    onClick={async () => {
+                      setThinking(true);
+                      try { const q = await props.onSmartSearch!(draftQuery.trim()); if (q) { setDraftQuery(q); mailbox.setQuery(q); } } catch { /* l'erreur est déjà affichée */ } finally { setThinking(false); }
+                    }}>
+                    <Sparkles size={14} />
+                  </button>
+                )}
                 {mailbox.query && (
                   <button type="button" className="icon-btn icon-btn-sm" title={t('Enregistrer cette recherche')} aria-label={t('Enregistrer cette recherche')} onClick={() => props.onSaveSearch(mailbox.query)}><Bookmark size={14} /></button>
                 )}
@@ -286,6 +304,8 @@ export function MessageList(props: Props) {
                         {participants(r, props.user, showRecipients) || t('(aucun)')}
                       </span>
                       {count > 1 && <span className="thread-count">{count}</span>}
+                      {m.from && props.vips.includes(m.from.address.toLowerCase()) && <span className="vip" title={t('Expéditeur prioritaire')}><Crown size={12} aria-label={t('Expéditeur prioritaire')} /></span>}
+                      {m.firstContact && <span className="new-sender" title={t("Cet expéditeur t'écrit depuis peu et tu ne lui as jamais écrit.")}>{t('Nouveau')}</span>}
                       {unified && m.account && props.accountLabels[m.account] && (
                         <span className="account-tag" style={{ '--tag-hue': props.accountLabels[m.account].hue } as React.CSSProperties} title={props.accountLabels[m.account].user}>
                           {props.accountLabels[m.account].short}
@@ -293,8 +313,14 @@ export function MessageList(props: Props) {
                       )}
                     </span>
                     <span className="row-meta">
+                      {props.notes[m.threadKey] && <span title={props.notes[m.threadKey]} className="row-note"><StickyNote size={13} aria-label={t('Note')} /></span>}
                       {r.answered && <Reply size={13} className="muted" aria-label={t('Répondu')} />}
                       {r.hasAttachments && <Paperclip size={13} className="muted" aria-label={t('Pièce jointe')} />}
+                      {m.deadline && !until && (
+                        <span className="row-deadline" title={t('Échéance annoncée dans le message')}>
+                          <Hourglass size={11} /> {new Date(`${m.deadline}T00:00`).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}
+                        </span>
+                      )}
                       {until
                         ? <span className="row-date snooze-date"><AlarmClock size={12} /> {formatWhen(until)}</span>
                         : <span className="row-date">{shortDate(m.date)}</span>}

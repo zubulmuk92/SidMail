@@ -32,6 +32,10 @@ export interface MessageSummary {
   hasAttachments: boolean;
   snippet: string;
   category?: Category;
+  /** Expéditeur qui écrit depuis peu et à qui on n'a jamais écrit. */
+  firstContact?: boolean;
+  /** Date limite annoncée dans le message (AAAA-MM-JJ). */
+  deadline?: string;
   /** Boîte unifiée : compte d'où vient le message (son uid est alors un identifiant global). */
   account?: string;
 }
@@ -60,6 +64,29 @@ export interface Invite {
   request?: boolean;
   /** Rang de la pièce jointe .ics. */
   index: number;
+}
+
+export type Card =
+  | { kind: 'code'; value: string }
+  | { kind: 'parcel'; carrier: string; number: string; url: string }
+  | { kind: 'invoice'; amount: string };
+
+/** Expéditeur de la boîte de réception et ce qu'il y occupe (grand ménage). */
+export interface SenderStat {
+  address: string;
+  name: string;
+  count: number;
+  size: number;
+  unsubscribe: string | null;
+}
+
+/** Assistant facultatif : modèle de langage sur ce PC ou service en ligne. */
+export interface AssistConfig {
+  mode: 'off' | 'local' | 'online';
+  localUrl: string;
+  localModel: string;
+  onlineUrl: string;
+  onlineModel: string;
 }
 
 export interface Attachment {
@@ -93,6 +120,10 @@ export interface Message {
   unsubscribe: string | null;
   /** Invitation d'agenda jointe au message. */
   invite?: Invite | null;
+  /** Date limite annoncée dans le message (AAAA-MM-JJ). */
+  deadline?: string | null;
+  /** Ce que le message contient d'utile en un coup d'œil : code de connexion, colis, facture. */
+  cards?: Card[];
   /** Compte auquel appartient le message. */
   account?: string;
 }
@@ -125,6 +156,17 @@ export interface Settings {
   shortcuts?: Record<string, string>;
   /** Signature propre à certains comptes (identifiant du compte -> HTML). */
   signatures?: Record<string, string>;
+  assist?: AssistConfig;
+  /** Conversations ignorées : leurs nouveaux messages sont archivés sans notification. */
+  mutedThreads?: { key: string; subject: string }[];
+  /** Notes privées par conversation, gardées sur ce PC. */
+  notes?: Record<string, string>;
+  /** Heures calmes : pas de notification entre ces deux heures. */
+  quietHours?: boolean;
+  quietFrom?: string;
+  quietTo?: string;
+  /** Expéditeurs prioritaires (adresses en minuscules). */
+  vips?: string[];
 }
 
 /** Règle automatique appliquée aux nouveaux messages de la boîte de réception. */
@@ -206,6 +248,8 @@ export interface Bootstrap {
   update?: string | null;
   /** Version installée. */
   version?: string;
+  /** Une clé est enregistrée pour le service en ligne de l'assistant. */
+  assistKey?: boolean;
 }
 
 /** Pièce jointe côté navigateur, contenu en base64. */
