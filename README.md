@@ -46,6 +46,7 @@ Screenshots show a demo mailbox with fictional messages; the summary comes from 
 
 - **Automatic setup**: servers are found from your address (built-in list, Thunderbird ISPDB, provider autoconfig, MX lookup), with manual settings for everything else.
 - **Several accounts**, with a unified inbox ("All inboxes") and a sender picker when composing.
+- **All mail**: every folder of an account in one list, newest first, each message tagged with its folder (trash, junk, drafts and sent left out).
 - **Sorted inbox**: People / Newsletters / Notifications tabs.
 - **Instant navigation**: folders and messages you have seen open without waiting, neighbours are preloaded.
 - **Quick reply** at the bottom of a conversation, dark rendering of emails, resizable panes.
