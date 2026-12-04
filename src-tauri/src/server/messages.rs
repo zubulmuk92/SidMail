@@ -186,11 +186,16 @@ fn has(flags: &[Flag], f: Flag) -> bool {
 
 impl Caches {
     pub async fn summaries(&self, imap: &Imap, folder: &str, uids: &[u32]) -> Result<Vec<Summary>> {
+        self.summaries_on(imap, folder, uids, false).await
+    }
+
+    /// Comme summaries ; `aux` : sur la connexion de fond, pour lire deux dossiers à la fois.
+    pub async fn summaries_on(&self, imap: &Imap, folder: &str, uids: &[u32], aux: bool) -> Result<Vec<Summary>> {
         if uids.is_empty() {
             return Ok(vec![]);
         }
         let query = format!("(UID FLAGS RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADERS})])");
-        let fetches = imap.uid_fetch(folder, uids, &query).await?;
+        let fetches = imap.uid_fetch_on(aux, folder, uids, &query).await?;
         let mut rows = vec![];
         let mut text_parts: Vec<(u32, Leaf)> = vec![];
         for f in &fetches {
@@ -225,7 +230,7 @@ impl Caches {
                 category: h.category,
             });
         }
-        if let Err(e) = self.load_snippets(imap, folder, text_parts).await {
+        if let Err(e) = self.load_snippets(imap, folder, text_parts, aux).await {
             eprintln!("[aperçus] {e:#}");
         }
         let cache = self.snippets.lock().unwrap();
@@ -237,7 +242,7 @@ impl Caches {
     }
 
     /// Un FETCH partiel par numéro de partie, pour les messages sans aperçu en cache.
-    async fn load_snippets(&self, imap: &Imap, folder: &str, parts: Vec<(u32, Leaf)>) -> Result<()> {
+    async fn load_snippets(&self, imap: &Imap, folder: &str, parts: Vec<(u32, Leaf)>, aux: bool) -> Result<()> {
         let mut groups: HashMap<String, Vec<(u32, Leaf)>> = HashMap::new();
         {
             let cache = self.snippets.lock().unwrap();
@@ -252,14 +257,14 @@ impl Caches {
             let uids: Vec<u32> = group.iter().map(|(u, _)| *u).collect();
             use std::sync::atomic::Ordering;
             let fetches = if self.no_partial.load(Ordering::Relaxed) {
-                imap.uid_fetch(folder, &uids, &format!("(UID BODY.PEEK[{key}])")).await?
+                imap.uid_fetch_on(aux, folder, &uids, &format!("(UID BODY.PEEK[{key}])")).await?
             } else {
-                match imap.uid_fetch(folder, &uids, &format!("(UID BODY.PEEK[{key}]<0.{max}>)")).await {
+                match imap.uid_fetch_on(aux, folder, &uids, &format!("(UID BODY.PEEK[{key}]<0.{max}>)")).await {
                     Ok(f) => f,
                     Err(e) => {
                         eprintln!("[aperçus] lecture partielle refusée, lecture complète : {e:#}");
                         self.no_partial.store(true, Ordering::Relaxed);
-                        imap.uid_fetch(folder, &uids, &format!("(UID BODY.PEEK[{key}])")).await?
+                        imap.uid_fetch_on(aux, folder, &uids, &format!("(UID BODY.PEEK[{key}])")).await?
                     }
                 }
             };

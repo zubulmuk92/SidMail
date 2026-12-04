@@ -216,6 +216,7 @@ export const en: Record<string, string> = {
   'Déplier la barre latérale': 'Expand sidebar',
   'Rechercher dans ce dossier (de:, objet:, a:pj…)': 'Search this folder (from:, subject:, has:attachment…)',
   'Toutes les boîtes': 'All inboxes',
+  'Tous les mails': 'All mail',
   'Glisser pour redimensionner': 'Drag to resize',
   'Assombrir les mails': 'Darken emails',
   'Afficher les mails sur fond clair': 'Show emails on a light background',

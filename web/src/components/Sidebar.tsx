@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
-  AlarmClock, Archive, Bookmark, CalendarClock, CheckCheck, X, Layers, PanelLeftClose, PanelLeftOpen, Plus, Search, ChevronRight, EyeOff, FileText, Folder as FolderIcon, FolderPlus, Inbox, MoreHorizontal,
+  AlarmClock, Archive, Bookmark, CalendarClock, CheckCheck, X, Layers, Mails, PanelLeftClose, PanelLeftOpen, Plus, Search, ChevronRight, EyeOff, FileText, Folder as FolderIcon, FolderPlus, Inbox, MoreHorizontal,
   OctagonAlert, Pencil, PenSquare, Send, Settings as SettingsIcon, Trash, Trash2, type LucideIcon,
 } from 'lucide-react';
-import { api } from '../api';
+import { ALL_MAIL, api } from '../api';
 import { OUTBOX } from '../hooks/useMailbox';
 import { cx, folderKind, folderLabel, SYSTEM_ORDER, type FolderKind } from '../lib/format';
 import type { AccountInfo, Folder, Settings, SpecialFolders } from '../types';
@@ -202,7 +202,20 @@ export function Sidebar(props: Props) {
               </div>
             </li>
           )}
-          {system.map((f) => renderFolder(f, 0))}
+          {system.map((f) => (
+            <Fragment key={f.path}>
+              {renderFolder(f, 0)}
+              {f.path === 'INBOX' && (
+                <li>
+                  <div className={cx('folder', current === ALL_MAIL && 'active')} style={{ paddingLeft: 10 }} onClick={() => onOpen(ALL_MAIL)}>
+                    <span className="twisty-space" />
+                    <Mails size={17} strokeWidth={1.8} className="folder-icon" />
+                    <span className="folder-name">{t('Tous les mails')}</span>
+                  </div>
+                </li>
+              )}
+            </Fragment>
+          ))}
           {props.outboxCount > 0 && (
             <li>
               <div className={cx('folder', current === OUTBOX && 'active')} style={{ paddingLeft: 10 }} onClick={() => onOpen(OUTBOX)}>

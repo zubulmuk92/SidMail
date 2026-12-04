@@ -8,25 +8,42 @@ let currentAccount: string | null = null;
 export const setAccount = (id: string | null) => { currentAccount = id; };
 export const getAccount = () => currentAccount;
 
-// ---- Boîte unifiée ----------------------------------------------------------------
-// Les messages de la vue unifiée viennent de plusieurs comptes, dont les uid peuvent se répéter.
-// Chacun reçoit donc un identifiant global (rang du compte + uid), que cette couche retraduit
-// en (compte, uid réel) à chaque appel : le reste de l'interface manipule des uid comme d'habitude.
+// ---- Vues fusionnées ---------------------------------------------------------------
+// La boîte unifiée (boîtes de réception de tous les comptes) et « Tous les mails » (tous les dossiers
+// d'un compte) mêlent des messages dont les uid peuvent se répéter. Chacun reçoit donc un identifiant
+// global (rang de sa source (compte, dossier) + uid), que cette couche retraduit en (compte, dossier, uid réel)
+// à chaque appel : le reste de l'interface manipule des uid comme d'habitude.
 export const UNIFIED = '*unified*';
+export const ALL_MAIL = '*all*';
+export const isMerged = (folder: string) => folder === UNIFIED || folder === ALL_MAIL;
 const SHIFT = 2 ** 32;
-let accountOrder: string[] = [];
-export const setAccountOrder = (ids: string[]) => { accountOrder = ids; };
-const encodeUid = (account: string, uid: number) => { const i = accountOrder.indexOf(account); return i < 0 ? uid : (i + 1) * SHIFT + uid; };
-/** (compte, uid réel) d'un uid éventuellement global. */
-export const locate = (uid: number): { account: string | undefined; uid: number } =>
-  (uid >= SHIFT ? { account: accountOrder[Math.floor(uid / SHIFT) - 1], uid: uid % SHIFT } : { account: undefined, uid });
-/** Regroupe des uid par compte. */
-export function byAccount(uids: number[]): { account: string | undefined; uids: number[] }[] {
-  const groups = new Map<string | undefined, number[]>();
-  for (const u of uids) { const l = locate(u); groups.set(l.account, [...(groups.get(l.account) ?? []), l.uid]); }
-  return [...groups].map(([account, list]) => ({ account, uids: list }));
+const sources: { account: string; folder: string }[] = [];
+const encodeUid = (account: string, folder: string, uid: number) => {
+  let i = sources.findIndex((s) => s.account === account && s.folder === folder);
+  if (i < 0) i = sources.push({ account, folder }) - 1;
+  return (i + 1) * SHIFT + uid;
+};
+/** (compte, dossier, uid réel) d'un uid éventuellement global. */
+export const locate = (uid: number): { account: string | undefined; folder: string | undefined; uid: number } =>
+  (uid >= SHIFT ? { ...sources[Math.floor(uid / SHIFT) - 1], uid: uid % SHIFT } : { account: undefined, folder: undefined, uid });
+/** Regroupe des uid par (compte, dossier réel) ; `folder` est le dossier affiché. */
+export function bySource(uids: number[], folder: string): { account: string | undefined; folder: string; uids: number[] }[] {
+  const groups = new Map<string, { account: string | undefined; folder: string; uids: number[] }>();
+  for (const u of uids) {
+    const l = locate(u);
+    const f = l.folder ?? realFolder(folder);
+    const g = groups.get(`${l.account}|${f}`) ?? { account: l.account, folder: f, uids: [] };
+    g.uids.push(l.uid);
+    groups.set(`${l.account}|${f}`, g);
+  }
+  return [...groups.values()];
 }
-const realFolder = (folder: string) => (folder === UNIFIED ? 'INBOX' : folder);
+const realFolder = (folder: string) => (isMerged(folder) ? 'INBOX' : folder);
+const mergedPage = async (path: string, offsets: Record<string, number>, q: string, filter: ListFilter) => {
+  const res = await request<{ total: number; hasMore: boolean; messages: MessageSummary[]; offsets: Record<string, number> }>(
+    'GET', `${path}?${qs({ offsets: JSON.stringify(offsets), q, filter })}`);
+  return { ...res, messages: res.messages.map((m) => ({ ...m, uid: encodeUid(m.account!, m.folder, m.uid) })) };
+};
 
 async function request<T>(method: string, path: string, body?: unknown, account?: string): Promise<T> {
   const headers: Record<string, string> = {};
@@ -82,7 +99,7 @@ export const api = {
     if (hit) { messageCache.delete(key); messageCache.set(key, hit); return hit; }
     const at = locate(uid);
     // peek : la lecture ne marque pas le message comme lu (c'est l'ouverture réelle qui le fait).
-    const p = request<Message>('GET', `/messages/${at.uid}?${qs({ folder: realFolder(folder), peek: 1 })}`, undefined, at.account)
+    const p = request<Message>('GET', `/messages/${at.uid}?${qs({ folder: at.folder ?? realFolder(folder), peek: 1 })}`, undefined, at.account)
       .then((m) => ({ ...m, account: at.account ?? currentAccount ?? undefined }));
     messageCache.set(key, p);
     p.catch(() => messageCache.delete(key));
@@ -97,15 +114,16 @@ export const api = {
   rawUrl: (folder: string, uid: number, download: boolean, account?: string) =>
     `/api/messages/${uid}/raw?${qs({ folder: realFolder(folder), download: download ? 1 : undefined, account: account ?? currentAccount ?? undefined })}`,
   action: async (folder: string, uids: number[], action: MailAction, to?: string) => {
-    for (const g of byAccount(uids)) await request('POST', '/actions', { folder: realFolder(folder), uids: g.uids, action, to }, g.account);
+    for (const g of bySource(uids, folder)) {
+      if (action === 'move' && g.folder === to) continue;
+      await request('POST', '/actions', { folder: g.folder, uids: g.uids, action, to }, g.account);
+    }
     return { ok: true };
   },
   /** Boîte unifiée : une page de messages de tous les comptes, à partir des positions données. */
-  unified: async (offsets: Record<string, number>, q: string, filter: ListFilter) => {
-    const res = await request<{ total: number; hasMore: boolean; messages: MessageSummary[]; offsets: Record<string, number> }>(
-      'GET', `/unified?${qs({ offsets: JSON.stringify(offsets), q, filter })}`);
-    return { ...res, messages: res.messages.map((m) => ({ ...m, uid: encodeUid(m.account!, m.uid) })) };
-  },
+  unified: (offsets: Record<string, number>, q: string, filter: ListFilter) => mergedPage('/unified', offsets, q, filter),
+  /** Tous les mails du compte courant : une page de messages de tous ses dossiers. */
+  allMail: (offsets: Record<string, number>, q: string, filter: ListFilter) => mergedPage('/all', offsets, q, filter),
 
   send: (d: Draft, sendAt?: number) => request<{ ok: boolean; queued?: OutboxJob }>('POST', '/send', { ...draftBody(d), sendAt }, d.fromAccount),
   outbox: () => request<OutboxJob[]>('GET', '/outbox'),
@@ -114,15 +132,16 @@ export const api = {
   saveDraft: (d: Draft) => request<{ uid: number | null; folder: string }>('POST', '/drafts', draftBody(d), d.fromAccount),
   deleteDraft: (uid: number, account?: string) => request('DELETE', `/drafts/${uid}`, undefined, account),
 
-  thread: async (folder: string, key: string, account?: string) => {
-    const list = await request<MessageSummary[]>('GET', `/thread?${qs({ folder: realFolder(folder), key })}`, undefined, account);
-    // Fil d'un autre compte : ses messages reçoivent eux aussi un identifiant global.
-    return account && folder === UNIFIED ? list.map((m) => ({ ...m, account, uid: encodeUid(account, m.uid) })) : list;
+  /** Fil d'une conversation ; `view` est le dossier affiché, `folder` celui du message ouvert. */
+  thread: async (view: string, key: string, account?: string, folder = realFolder(view)) => {
+    const list = await request<MessageSummary[]>('GET', `/thread?${qs({ folder, key })}`, undefined, account);
+    // Fil ouvert depuis une vue fusionnée : ses messages reçoivent eux aussi un identifiant global.
+    return account && isMerged(view) ? list.map((m) => ({ ...m, account, uid: encodeUid(account, m.folder, m.uid) })) : list;
   },
   search: (q: string) => request<SearchGroup[]>('GET', `/search?${qs({ q })}`),
   snoozes: () => request<Snooze[]>('GET', '/snoozes'),
   snooze: async (folder: string, uids: number[], until: number) => {
-    for (const g of byAccount(uids)) await request('POST', '/snooze', { folder: realFolder(folder), uids: g.uids, until }, g.account);
+    for (const g of bySource(uids, folder)) await request('POST', '/snooze', { folder: g.folder, uids: g.uids, until }, g.account);
   },
   unsnooze: (uids: number[]) => request('POST', '/unsnooze', { uids }),
 

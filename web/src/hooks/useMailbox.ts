@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, byAccount, getAccount, UNIFIED } from '../api';
+import { api, bySource, getAccount, isMerged, UNIFIED } from '../api';
 import { useFeedback } from '../components/feedback';
 import { formatWhen } from '../lib/schedule';
 import type { Folder, ListFilter, MailAction, MessageSummary, SpecialFolders } from '../types';
@@ -29,7 +29,7 @@ function mergeTop(fresh: MessageSummary[], old: MessageSummary[], unified: boole
     const minUid = Math.min(...fresh.map((m) => m.uid));
     return [...fresh, ...old.filter((m) => m.uid < minUid)];
   }
-  // Vue unifiée : les uid de comptes différents ne se comparent pas, on se repère à la date.
+  // Vue fusionnée : les uid de sources différentes ne se comparent pas, on se repère à la date.
   const ids = new Set(fresh.map((m) => m.uid));
   const oldest = fresh[fresh.length - 1].date ?? '';
   return [...fresh, ...old.filter((m) => !ids.has(m.uid) && (m.date ?? '') < oldest)];
@@ -47,7 +47,7 @@ function persistLists() {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     // Seule la première page de chaque dossier est gardée, pour les 30 dossiers les plus récents.
-    const entries = [...listCache].filter(([k]) => !k.endsWith(UNIFIED)).slice(-30).map(([k, v]) => [k, { ...v, messages: v.messages.slice(0, 50), page: 0, hasMore: v.hasMore || v.messages.length > 50, offsets: undefined }]);
+    const entries = [...listCache].filter(([k]) => !isMerged(k.slice(k.indexOf('|') + 1))).slice(-30).map(([k, v]) => [k, { ...v, messages: v.messages.slice(0, 50), page: 0, hasMore: v.hasMore || v.messages.length > 50, offsets: undefined }]);
     try { localStorage.setItem(LISTS_KEY, JSON.stringify(Object.fromEntries(entries))); } catch { /* stockage plein : tant pis */ }
   }, 1200);
 }
@@ -69,10 +69,10 @@ function beacon(p: Pending) {
   const [url, body] = p.action === 'snooze' ? ['/api/snooze', { folder: p.folder, uids: p.uids, until: p.opts.until }]
     : p.action === 'unsnooze' ? ['/api/unsnooze', { uids: p.uids }]
       : ['/api/actions', { folder: p.folder, uids: p.uids, action: p.action, to: p.opts.to }];
-  for (const g of byAccount(p.uids)) {
+  for (const g of bySource(p.uids, p.folder)) {
     const account = g.account ?? getAccount();
     const target = account ? `${url}?account=${encodeURIComponent(account)}` : (url as string);
-    const payload = { ...(body as object), uids: g.uids, ...('folder' in (body as object) ? { folder: p.folder === UNIFIED ? 'INBOX' : p.folder } : {}) };
+    const payload = { ...(body as object), uids: g.uids, ...('folder' in (body as object) ? { folder: g.folder } : {}) };
     navigator.sendBeacon(target, new Blob([JSON.stringify(payload)], { type: 'application/json' }));
   }
 }
@@ -104,8 +104,8 @@ export function useMailbox(special: SpecialFolders) {
   /** Positions de reprise dans chaque compte (vue unifiée). */
   const offsets = useRef<Record<string, number>>({});
   const fetchPage = useCallback(async (f: string, p: number, q: string, fl: ListFilter, keepOffsets = false) => {
-    if (f !== UNIFIED) return api.messages(f, p, q, fl);
-    const res = await api.unified(p === 0 ? {} : offsets.current, q, fl);
+    if (!isMerged(f)) return api.messages(f, p, q, fl);
+    const res = await (f === UNIFIED ? api.unified : api.allMail)(p === 0 ? {} : offsets.current, q, fl);
     if (!keepOffsets) offsets.current = res.offsets;
     return { total: res.total, hasMore: res.hasMore, messages: res.messages, page: p, pageSize: res.messages.length };
   }, []);
@@ -138,7 +138,7 @@ export function useMailbox(special: SpecialFolders) {
       const res = await fetchPage(f, 0, q, fl, !!cached);
       if (id !== requestId.current) return;
       if (cached && res.messages.length) {
-        setMessages((old) => mergeTop(res.messages, old, f === UNIFIED));
+        setMessages((old) => mergeTop(res.messages, old, isMerged(f)));
         setTotal(res.total);
         if (cached.page === 0) setHasMore(res.hasMore);
       } else {
@@ -185,7 +185,7 @@ export function useMailbox(special: SpecialFolders) {
     try {
       const res = await fetchPage(f, 0, q, fl, true);
       if (id !== requestId.current) return;
-      setMessages((old) => mergeTop(res.messages, old, f === UNIFIED));
+      setMessages((old) => mergeTop(res.messages, old, isMerged(f)));
       setTotal(res.total);
       if (page === 0) setHasMore(res.hasMore);
     } catch { /* silencieux : rafraîchissement d'arrière-plan */ }
@@ -212,7 +212,7 @@ export function useMailbox(special: SpecialFolders) {
   useEffect(() => {
     if (loading || query || filter || isVirtual(folder)) return;
     listCache.delete(cacheKey(folder)); // remis en fin de file : le plus récent est gardé en priorité
-    listCache.set(cacheKey(folder), { messages, total, hasMore, page, offsets: folder === UNIFIED ? offsets.current : undefined });
+    listCache.set(cacheKey(folder), { messages, total, hasMore, page, offsets: isMerged(folder) ? offsets.current : undefined });
     persistLists();
   }, [messages, total, hasMore, page, loading, query, filter, folder]);
   useEffect(() => { refreshFolders(); }, [refreshFolders]);

@@ -3,7 +3,7 @@ import {
   AlarmClock, Archive, Ban, Bell, BellOff, Crown, Filter, Hourglass, KeyRound, Languages, Package, Receipt, Sparkles, StickyNote, CalendarDays, ChevronsDownUp, ChevronsUpDown, Printer, MapPin, ShieldCheck, ChevronLeft, ChevronRight, Code, Copy, Maximize2, Newspaper, PenSquare, Search, User, X, Moon, Send, Sun, ArrowLeft, Download, Eye, File, FileArchive, FileImage, FileText, FolderInput, Forward, ImageOff,
   Inbox, Mail, MailX, MoreHorizontal, OctagonAlert, Reply, ReplyAll, Star, Trash2, Undo2,
 } from 'lucide-react';
-import { api, UNIFIED } from '../api';
+import { ALL_MAIL, api, isMerged, UNIFIED } from '../api';
 import type { ActOptions, ListAction } from '../hooks/useMailbox';
 import { cx, displayName, fileSize, folderKind, folderLabel, fullAddress, isDarkTheme, longDate, shortDate, textToHtml } from '../lib/format';
 import { misleadingLink, stripTrackers } from '../lib/privacy';
@@ -78,7 +78,7 @@ export function Reader(props: Props) {
     if (!settings.conversations || !threadKey || threadKey.startsWith('uid:')) return;
     let cancelled = false;
     setLoadingThread(true);
-    api.thread(folder, threadKey, opened?.account)
+    api.thread(folder, threadKey, opened?.account, isMerged(folder) ? opened?.folder : undefined)
       .then((list) => {
         if (cancelled || !list.length) return;
         const hasOpened = list.some((m) => m.uid === openUid);
@@ -191,7 +191,7 @@ function Thread(props: Props & { thread: MessageSummary[]; last: MessageSummary 
   const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
-    setExpanded(new Set(thread.filter((m) => m === last || !m.seen || (m.uid === openUid && (m.folder === folder || folder === UNIFIED))).map(keyOf)));
+    setExpanded(new Set(thread.filter((m) => m === last || !m.seen || (m.uid === openUid && (m.folder === folder || isMerged(folder)))).map(keyOf)));
     setShowAll(thread.length <= 5);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread]);
@@ -275,7 +275,7 @@ function MessageCard(props: CardProps) {
   }, [expanded, summary.folder, summary.uid]);
 
   const fromMe = summary.from?.address.toLowerCase() === props.user.toLowerCase();
-  const otherFolder = summary.folder !== (props.folder === UNIFIED ? 'INBOX' : props.folder);
+  const otherFolder = props.folder === ALL_MAIL ? summary.folder !== 'INBOX' : summary.folder !== (props.folder === UNIFIED ? 'INBOX' : props.folder);
 
   if (!expanded) {
     return (

@@ -7,7 +7,7 @@ import type { ActOptions, ListAction, Mailbox } from '../hooks/useMailbox';
 import { cx, dateGroup, folderKind, folderLabel, shortDate } from '../lib/format';
 import { formatWhen, snoozePresets } from '../lib/schedule';
 import { participants, type ThreadRow } from '../lib/threads';
-import { api, UNIFIED } from '../api';
+import { ALL_MAIL, api, isMerged, UNIFIED } from '../api';
 import type { Category, ListFilter, SpecialFolders } from '../types';
 import { useFeedback } from './feedback';
 import { Avatar, IconButton, Menu, Spinner } from './ui';
@@ -180,7 +180,7 @@ export function MessageList(props: Props) {
       <header className="list-head">
         <div className="list-title">
           <IconButton icon={MenuIcon} label={t('Dossiers')} onClick={props.onMenu} className="only-narrow" />
-          <h1>{unified ? t('Toutes les boîtes') : current ? folderLabel(current, special) : folder}</h1>
+          <h1>{unified ? t('Toutes les boîtes') : folder === ALL_MAIL ? t('Tous les mails') : current ? folderLabel(current, special) : folder}</h1>
           <span className="muted count">{total.toLocaleString(locale())}</span>
           <span className="spacer" />
           {kind === 'inbox' && !unified && <IconButton icon={Eraser} label={t('Grand ménage')} size={16} onClick={props.onCleanup} />}
@@ -190,7 +190,7 @@ export function MessageList(props: Props) {
               onClick={async () => {
                 // Effet immédiat sur ce qui est affiché ; le dossier entier est traité côté serveur.
                 mailbox.patchMessages(mailbox.messages.map((m) => m.uid), { seen: true });
-                if (unified || props.category) { onAct('read', rows.filter((r) => r.unread).flatMap((r) => r.uids)); return; }
+                if (isMerged(folder) || props.category) { onAct('read', rows.filter((r) => r.unread).flatMap((r) => r.uids)); return; }
                 try { await api.markFolderRead(folder); } catch { /* la liste se resynchronise au prochain rafraîchissement */ }
                 mailbox.refreshFolders();
               }} />
@@ -306,6 +306,11 @@ export function MessageList(props: Props) {
                       {count > 1 && <span className="thread-count">{count}</span>}
                       {m.from && props.vips.includes(m.from.address.toLowerCase()) && <span className="vip" title={t('Expéditeur prioritaire')}><Crown size={12} aria-label={t('Expéditeur prioritaire')} /></span>}
                       {m.firstContact && <span className="new-sender" title={t("Cet expéditeur t'écrit depuis peu et tu ne lui as jamais écrit.")}>{t('Nouveau')}</span>}
+                      {folder === ALL_MAIL && m.folder !== 'INBOX' && (
+                        <span className="account-tag" style={{ '--tag-hue': [...m.folder].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7) } as React.CSSProperties}>
+                          {folderLabel(folders.find((f) => f.path === m.folder) ?? { path: m.folder, name: m.folder }, special)}
+                        </span>
+                      )}
                       {unified && m.account && props.accountLabels[m.account] && (
                         <span className="account-tag" style={{ '--tag-hue': props.accountLabels[m.account].hue } as React.CSSProperties} title={props.accountLabels[m.account].user}>
                           {props.accountLabels[m.account].short}

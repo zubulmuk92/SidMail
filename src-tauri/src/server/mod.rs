@@ -304,6 +304,7 @@ fn routes(shared: Shared) -> Router {
         .route("/folders/read", post(read_folder))
         .route("/messages", get(list_messages))
         .route("/unified", get(unified))
+        .route("/all", get(all_mail))
         .route("/messages/{uid}", get(read_message))
         .route("/messages/{uid}/attachments/{index}", get(get_attachment))
         .route("/messages/{uid}/raw", get(get_raw))
@@ -669,57 +670,96 @@ async fn list_messages(Acc(app): Acc, Query(q): Query<HashMap<String, String>>) 
 }
 
 /// Boîte unifiée : boîtes de réception de tous les comptes, fusionnées par date.
-/// "offsets" indique où reprendre dans chaque compte ; la réponse renvoie les nouvelles positions.
 async fn unified(State(s): State<Shared>, Query(q): Query<HashMap<String, String>>) -> ApiResult {
     let apps = s.apps.read().await.clone();
+    Ok(Json(merged(apps.into_iter().map(|a| (a, "INBOX".to_string())).collect(), &q).await))
+}
+
+/// Tous les mails d'un compte : ses dossiers fusionnés par date, sans corbeille, spam, brouillons,
+/// envoyés (ni leurs doublons, comme "Trash" à côté de "Deleted Items"), rappels ni dossiers masqués.
+async fn all_mail(Acc(app): Acc, Query(q): Query<HashMap<String, String>>) -> ApiResult {
+    use imap::Kind;
+    let sp = app.imap.special().await?;
+    let skip = [sp.trash, sp.junk, sp.drafts, sp.sent, sp.all, sp.snoozed];
+    let hidden = app.settings.get().hidden_folders;
+    let set_aside = |p: &String| {
+        let leaf = p.rsplit('/').next().unwrap_or(p);
+        skip.contains(&Some(p.clone())) || hidden.contains(p) || [Kind::Sent, Kind::Drafts, Kind::Trash, Kind::Junk].iter().any(|k| k.matches_name(leaf))
+    };
+    let folders = app.imap.folder_paths().await?.into_iter().filter(|p| !set_aside(p));
+    Ok(Json(merged(folders.map(|f| (app.clone(), f)).collect(), &q).await))
+}
+
+/// Index de la dernière vue fusionnée parcourue (clé, puis (source, uid) du plus récent au plus ancien) :
+/// construit à la première page, il sert aux suivantes sans réinterroger chaque dossier.
+static INDEX: std::sync::Mutex<Option<(String, Vec<(usize, u32)>)>> = std::sync::Mutex::new(None);
+
+/// Fusion par date de réception de plusieurs dossiers (éventuellement de comptes différents), une page à la fois.
+/// "offsets" ({"pos": n}) indique où reprendre ; la réponse renvoie la position suivante.
+async fn merged(sources: Vec<(Arc<App>, String)>, q: &HashMap<String, String>) -> Value {
     let offsets: HashMap<String, usize> = q.get("offsets").and_then(|o| serde_json::from_str(o).ok()).unwrap_or_default();
+    let pos = offsets.get("pos").copied().unwrap_or(0);
     let query = q.get("q").cloned().unwrap_or_default();
     let filter = q.get("filter").cloned().unwrap_or_default();
-    let page = messages::PAGE_SIZE;
+    let names: Vec<String> = sources.iter().map(|(app, f)| format!("{}|{f}", app.id)).collect();
+    let key = format!("{query}\n{filter}\n{}", names.join("\n"));
 
-    // Chaque compte fournit ses prochains messages (du plus récent au plus ancien), en parallèle.
-    let per_account = futures::future::join_all(apps.iter().map(|app| {
-        let (query, filter) = (query.clone(), filter.clone());
-        let offset = offsets.get(&app.id).copied().unwrap_or(0);
-        async move {
-            let uids = app.imap.uid_search("INBOX", &messages::criteria(&app.imap, &query, &filter)).await?;
-            let slice: Vec<u32> = uids.iter().skip(offset).take(page).copied().collect();
-            let list = app.cache.summaries(&app.imap, "INBOX", &slice).await?;
-            anyhow::Ok((app.id.clone(), uids.len(), offset, list))
+    let cached = if pos > 0 { INDEX.lock().unwrap().clone().filter(|(k, _)| *k == key).map(|(_, v)| v) } else { None };
+    let index = match cached {
+        Some(index) => index,
+        None => {
+            // Dates de réception de tous les messages, deux dossiers à la fois.
+            let per_source = futures::future::join_all(sources.iter().enumerate().map(|(i, (app, folder))| {
+                let criteria = messages::criteria(&app.imap, &query, &filter);
+                async move { app.imap.dated(folder, &criteria, i % 2 == 1).await }
+            }))
+            .await;
+            let mut all: Vec<(usize, u32, i64)> = vec![];
+            for (i, r) in per_source.into_iter().enumerate() {
+                match r {
+                    Ok(dates) => all.extend(dates.into_iter().map(|(uid, d)| (i, uid, d))),
+                    Err(e) => eprintln!("[fusion] {}: {e:#}", sources[i].1),
+                }
+            }
+            all.sort_by(|a, b| b.2.cmp(&a.2));
+            let index: Vec<(usize, u32)> = all.into_iter().map(|(i, uid, _)| (i, uid)).collect();
+            *INDEX.lock().unwrap() = Some((key, index.clone()));
+            index
         }
+    };
+    let picks = &index[pos.min(index.len())..(pos + messages::PAGE_SIZE).min(index.len())];
+
+    // Aperçus des messages retenus, deux dossiers à la fois.
+    let wanted: Vec<(usize, Vec<u32>)> = (0..sources.len())
+        .map(|i| (i, picks.iter().filter(|p| p.0 == i).map(|p| p.1).collect::<Vec<u32>>()))
+        .filter(|(_, uids)| !uids.is_empty())
+        .collect();
+    let read = futures::future::join_all(wanted.iter().enumerate().map(|(n, (i, uids))| {
+        let (app, folder) = &sources[*i];
+        async move { (*i, app.cache.summaries_on(&app.imap, folder, uids, n % 2 == 1).await) }
     }))
     .await;
-
-    let mut total = 0;
-    let mut merged: Vec<(String, messages::Summary)> = vec![];
-    let mut state: HashMap<String, (usize, usize)> = HashMap::new(); // compte -> (position, total)
-    for r in per_account {
+    let mut summaries: HashMap<(usize, u32), messages::Summary> = HashMap::new();
+    for (i, r) in read {
         match r {
-            Ok((id, count, offset, list)) => {
-                total += count;
-                state.insert(id.clone(), (offset, count));
-                merged.extend(list.into_iter().map(|m| (id.clone(), m)));
-            }
-            Err(e) => eprintln!("[unifiée] {e:#}"),
+            Ok(list) => summaries.extend(list.into_iter().map(|m| ((i, m.uid), m))),
+            Err(e) => eprintln!("[fusion] {}: {e:#}", sources[i].1),
         }
     }
-    // Fusion par date ; on ne garde qu'une page, le reste sera redemandé à la suite.
-    merged.sort_by(|a, b| b.1.date.cmp(&a.1.date));
-    merged.truncate(page);
     let mut out = vec![];
-    for (id, m) in merged {
-        if let Some(st) = state.get_mut(&id) { st.0 += 1; }
+    for &(i, uid) in picks {
+        let Some(m) = summaries.remove(&(i, uid)) else { continue };
+        let app = &sources[i].0;
         let mut v = serde_json::to_value(&m).unwrap_or_default();
-        if let Some(app) = apps.iter().find(|a| a.id == id) {
+        if m.folder == "INBOX" {
             senders::mark(app, std::slice::from_mut(&mut v));
         }
         insights::annotate_summary(&mut v);
-        v["account"] = json!(id);
+        v["account"] = json!(app.id);
         out.push(v);
     }
-    let has_more = state.values().any(|(pos, count)| pos < count);
-    let next: HashMap<&String, usize> = state.iter().map(|(id, (pos, _))| (id, *pos)).collect();
-    Ok(Json(json!({ "total": total, "hasMore": has_more, "messages": out, "offsets": next })))
+    let next = pos + picks.len();
+    json!({ "total": index.len(), "hasMore": next < index.len(), "messages": out, "offsets": { "pos": next } })
 }
 
 async fn read_message(Acc(app): Acc, Path(uid): Path<u32>, Query(q): Query<HashMap<String, String>>) -> ApiResult {

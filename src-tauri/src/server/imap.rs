@@ -222,7 +222,7 @@ impl Kind {
     fn default_name(self) -> &'static str {
         match self { Kind::Sent => "Sent", Kind::Drafts => "Drafts", Kind::Trash => "Trash", Kind::Junk => "Junk", Kind::Archive => "Archives", Kind::Snoozed => "Rappels" }
     }
-    fn matches_name(self, name: &str) -> bool {
+    pub fn matches_name(self, name: &str) -> bool {
         let n = name.to_lowercase();
         match self {
             // Noms usuels en français, anglais, allemand, espagnol et italien.
@@ -493,11 +493,33 @@ impl Imap {
         .await
     }
 
+    /// (uid, date de réception) des messages de `folder` qui correspondent à `query`. Une seule sélection
+    /// du dossier ; `aux` : sur la connexion de fond, pour en interroger deux à la fois.
+    pub async fn dated(&self, folder: &str, query: &str, aux: bool) -> Result<Vec<(u32, i64)>> {
+        let query = query.to_string();
+        self.run_on(if aux { &self.aux } else { &self.ops }, Some(folder), async |s| {
+            let wanted: Option<HashSet<u32>> = if query == "ALL" { None } else { Some(s.uid_search(&query).await?) };
+            if wanted.as_ref().is_some_and(|w| w.is_empty()) {
+                return Ok(vec![]);
+            }
+            let fetches: Vec<Fetch> = s.uid_fetch("1:*", "(UID INTERNALDATE)").await?.try_collect().await?;
+            Ok(fetches.iter()
+                .filter_map(|f| f.uid.filter(|u| wanted.as_ref().is_none_or(|w| w.contains(u))).map(|u| (u, f.internal_date().map(|d| d.timestamp()).unwrap_or(0))))
+                .collect())
+        })
+        .await
+    }
+
     pub async fn uid_fetch(&self, folder: &str, uids: &[u32], query: &str) -> Result<Vec<Fetch>> {
+        self.uid_fetch_on(false, folder, uids, query).await
+    }
+
+    /// Comme uid_fetch ; `aux` : sur la connexion de fond.
+    pub async fn uid_fetch_on(&self, aux: bool, folder: &str, uids: &[u32], query: &str) -> Result<Vec<Fetch>> {
         let mut out = vec![];
         for chunk in uids.chunks(BATCH) {
             let (set, query) = (uid_set(chunk), query.to_string());
-            let part: Vec<Fetch> = self.run(Some(folder), async |s| Ok(s.uid_fetch(&set, &query).await?.try_collect().await?)).await?;
+            let part: Vec<Fetch> = self.run_on(if aux { &self.aux } else { &self.ops }, Some(folder), async |s| Ok(s.uid_fetch(&set, &query).await?.try_collect().await?)).await?;
             out.extend(part);
         }
         Ok(out)

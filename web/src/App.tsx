@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DownloadCloud, Mail, WifiOff } from 'lucide-react';
-import { api, setAccount, setAccountOrder, UNIFIED } from './api';
+import { ALL_MAIL, api, isMerged, setAccount, UNIFIED } from './api';
 import { AccountSetup } from './components/AccountSetup';
 import { useFeedback } from './components/feedback';
 import { MessageList } from './components/MessageList';
@@ -42,7 +42,6 @@ export default function App() {
       const ids = (b.accounts || []).map((a) => a.id);
       const pick = [preferred, readSaved()].find((id) => id && ids.includes(id)) ?? ids[0] ?? null;
       setAccount(pick);
-      setAccountOrder(ids);
       setAccountId(pick);
       setBoot(b);
     }).catch((e) => setBootError(e.message));
@@ -232,7 +231,7 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
         if (current === UNIFIED && event.folder === 'INBOX') mb.refreshTop();
         if (!mine) return;
         mb.refreshFolders();
-        if (event.folder === current) mb.refreshTop();
+        if (event.folder === current || current === ALL_MAIL) mb.refreshTop();
       }, 600);
       if (event.type !== 'new') return;
       const who = event.latest ? displayName(event.latest.from) : t('Nouveau message');
@@ -335,8 +334,8 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
       }
       return;
     }
-    // Dans la vue unifiée, un message de la liste (marqué de son compte) s'ouvre sur place.
-    const inPlace = live.current.folder === UNIFIED ? !!m.account : m.folder === live.current.folder;
+    // Dans une vue fusionnée, un message de la liste (marqué de son compte) s'ouvre sur place.
+    const inPlace = isMerged(live.current.folder) ? !!m.account : m.folder === live.current.folder;
     if (!inPlace) {
       mailbox.openFolder(m.folder);
       setFallback(m);
@@ -350,7 +349,7 @@ function MailApp({ boot, accountId, onSwitchAccount, onAccountsChanged }: MailAp
 
   const onLoaded = useCallback((m: Message) => { lastMessage.current = m; }, []);
   const onSeen = useCallback((f: string, uid: number) => {
-    if (f === live.current.folder || live.current.folder === UNIFIED) live.current.mailbox.patchMessages([uid], { seen: true });
+    if (f === live.current.folder || isMerged(live.current.folder)) live.current.mailbox.patchMessages([uid], { seen: true });
     clearTimeout(refreshTimer.current);
     refreshTimer.current = setTimeout(() => live.current.mailbox.refreshFolders(), 400);
   }, []);
